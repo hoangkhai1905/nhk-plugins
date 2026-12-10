@@ -1,5 +1,5 @@
 import { fetchApi } from '@libs/fetch';
-import { Filters } from '@libs/filterInputs';
+import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
 import { load as loadCheerio } from 'cheerio';
 
@@ -29,7 +29,7 @@ class TieuThuyetMangPlugin implements Plugin.PluginBase {
   name = 'Tiểu Thuyết Mạng';
   icon = 'icon.png';
   site = 'https://tieuthuyetmang.com';
-  version = '1.1.2';
+  version = '1.1.3';
 
   imageRequestInit: Plugin.ImageRequestInit = {
     headers: {
@@ -139,11 +139,138 @@ class TieuThuyetMangPlugin implements Plugin.PluginBase {
       .sort((a, b) => a.chapterNumber - b.chapterNumber);
   }
 
+  private async fetchUserCardsFromPage(
+    pagePath: string,
+  ): Promise<Plugin.NovelItem[]> {
+    const res = await fetchApi(`${this.site}${pagePath}`, {
+      headers: this.requestHeaders(),
+    });
+    if (!res.ok || (res.url || '').includes('/dang-nhap')) {
+      return [];
+    }
+    const html = await res.text();
+    const $ = loadCheerio(html);
+    const novels: Plugin.NovelItem[] = [];
+    const seen = new Set<string>();
+
+    $('a[href*="/truyen/"]').each((_, el) => {
+      const link = $(el);
+      const rawHref = link.attr('href') || '';
+      if (rawHref.includes('/doc/') || rawHref.includes('/nghe/')) return;
+      const path = this.normalizeNovelPath(rawHref).replace(/\/+$/, '');
+      if (!/^\/truyen\/[^/?#]+$/.test(path) || seen.has(path)) return;
+
+      const scope = link.closest('article, li, div');
+      const title =
+        scope.find('h3, h2').first().text().trim() ||
+        link.attr('title')?.trim() ||
+        link.text().replace(/\s+/g, ' ').trim();
+      if (!title) return;
+
+      seen.add(path);
+      const rawCover =
+        scope.find('img').first().attr('src') ||
+        scope.find('img').first().attr('data-src') ||
+        '';
+      novels.push({
+        name: title,
+        path,
+        cover: this.normalizeCoverUrl(rawCover),
+      });
+    });
+
+    return novels;
+  }
+
+  private async fetchUserCollection(
+    mode: 'favorites' | 'history',
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const sessionRes = await fetchApi(`${this.site}/api/auth/session`, {
+      headers: { Accept: 'application/json' },
+    });
+    const session = (await sessionRes.json().catch(() => null)) as {
+      user?: { id?: string | number };
+    } | null;
+    if (!session?.user?.id) {
+      throw new Error(
+        'Bạn chưa đăng nhập Tiểu Thuyết Mạng. Hãy mở WebView của nguồn để đăng nhập trước.',
+      );
+    }
+
+    type Entry = {
+      slug?: string;
+      storySlug?: string;
+      title?: string;
+      coverUrl?: string;
+      story?: TieuThuyetMangStory;
+    };
+
+    const mapEntries = (entries: Entry[]): Plugin.NovelItem[] => {
+      const items: Plugin.NovelItem[] = [];
+      const seen = new Set<string>();
+      for (const entry of entries) {
+        const story = entry?.story;
+        const slug = (
+          story?.slug ||
+          entry?.slug ||
+          entry?.storySlug ||
+          ''
+        ).trim();
+        const title = (story?.title || entry?.title || '').trim();
+        if (!slug || !title) continue;
+        const path = `/truyen/${slug}`;
+        if (seen.has(path)) continue;
+        seen.add(path);
+        items.push({
+          name: title,
+          path,
+          cover: this.normalizeCoverUrl(story?.coverUrl || entry?.coverUrl),
+        });
+      }
+      return items;
+    };
+
+    if (mode === 'favorites') {
+      if (pageNo > 1) return [];
+      const res = await fetchApi(`${this.site}/api/favorites`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          favorites?: Entry[];
+        } | null;
+        const mapped = mapEntries(json?.favorites || []);
+        if (mapped.length > 0) return mapped;
+      }
+      return this.fetchUserCardsFromPage('/ca-nhan/truyen-yeu-thich');
+    }
+
+    const res = await fetchApi(
+      `${this.site}/api/listening-history?page=${pageNo}&pageSize=20`,
+      { headers: { Accept: 'application/json' } },
+    );
+    if (res.ok) {
+      const json = (await res.json().catch(() => null)) as {
+        history?: Entry[];
+      } | null;
+      const mapped = mapEntries(json?.history || []);
+      if (mapped.length > 0) return mapped;
+    }
+    if (pageNo === 1) {
+      return this.fetchUserCardsFromPage('/ca-nhan/lich-su');
+    }
+    return [];
+  }
+
   async popularNovels(
     pageNo: number,
-    options: Plugin.PopularNovelsOptions<Filters>,
+    options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    void options;
+    const source = options?.filters?.source?.value;
+    if (source === 'favorites' || source === 'history') {
+      return this.fetchUserCollection(source, pageNo);
+    }
     const response = await fetchApi(
       `https://be.tieuthuyetmang.com/api/stories?sort=hot&page=${pageNo}&per_page=20`,
     );
@@ -360,7 +487,18 @@ class TieuThuyetMangPlugin implements Plugin.PluginBase {
     return this.site + path;
   }
 
-  filters = undefined;
+  filters = {
+    source: {
+      type: FilterTypes.Picker,
+      label: 'Tủ sách cá nhân',
+      value: '',
+      options: [
+        { label: 'Mặc định (Truyện Hot)', value: '' },
+        { label: 'Truyện yêu thích (Cần đăng nhập)', value: 'favorites' },
+        { label: 'Lịch sử đọc / nghe (Cần đăng nhập)', value: 'history' },
+      ],
+    },
+  } satisfies Filters;
 }
 
 export default new TieuThuyetMangPlugin();
