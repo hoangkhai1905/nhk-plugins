@@ -1,5 +1,15 @@
 import { Filters, FilterTypes } from '@libs/filterInputs';
 export default {
+  library: {
+    type: FilterTypes.Picker,
+    label: 'Tủ sách cá nhân',
+    value: '',
+    options: [
+      { label: 'Mặc định (Danh sách công khai)', value: '' },
+      { label: 'Tủ sách đã đánh dấu (Cần đăng nhập)', value: 'bookmarked' },
+      { label: 'Truyện của tôi (Cần đăng nhập)', value: 'mybook' },
+    ],
+  },
   sort: {
     type: FilterTypes.Picker,
     label: 'Sắp xếp',

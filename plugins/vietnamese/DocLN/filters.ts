@@ -1,6 +1,15 @@
 import { Filters, FilterTypes } from '@libs/filterInputs';
 
 export default {
+  bookshelf: {
+    type: FilterTypes.Picker,
+    label: 'Nguồn danh sách',
+    value: '',
+    options: [
+      { label: 'Mặc định (Tìm kiếm nâng cao)', value: '' },
+      { label: 'Kệ sách / Truyện theo dõi (Cần đăng nhập)', value: 'ke-sach' },
+    ],
+  },
   title: {
     type: FilterTypes.TextInput,
     label: 'Tên truyện',

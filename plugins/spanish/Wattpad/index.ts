@@ -2,6 +2,7 @@ import { fetchApi, fetchText } from '@libs/fetch';
 import type { Filters } from '@libs/filterInputs';
 import { FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -143,9 +144,30 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.0';
+  version = '1.0.1';
+
+  pluginSettings: Plugin.PluginSettings = {
+    username: {
+      value: '',
+      label:
+        'Usuario de Wattpad (opcional — déjalo vacío si ya iniciaste sesión en WebView)',
+      type: 'Text',
+    },
+  };
 
   filters = {
+    source: {
+      label: 'Origen de la lista',
+      type: FilterTypes.Picker,
+      value: '',
+      options: [
+        { label: 'Populares / Catálogo', value: '' },
+        {
+          label: 'Listas de lectura (Requiere sesión o usuario)',
+          value: 'reading-lists',
+        },
+      ],
+    },
     language: {
       label: 'Idioma',
       type: FilterTypes.Picker,
@@ -181,10 +203,105 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
     });
   }
 
+  private async resolveReadingListUsername(): Promise<string> {
+    const configured = String(storage.get('username') || '')
+      .trim()
+      .replace(/^@/, '');
+    if (configured) return configured;
+
+    const response = await fetchApi(`${SITE}/api/v3/internal/current_user`);
+    if (response.ok) {
+      const data = (await response.json().catch(() => null)) as {
+        username?: string;
+        name?: string;
+        user?: { username?: string; name?: string };
+      } | null;
+      const detected = (
+        data?.username ||
+        data?.user?.username ||
+        data?.name ||
+        data?.user?.name ||
+        ''
+      ).trim();
+      if (detected) return detected;
+    }
+
+    throw new Error(
+      'No has iniciado sesión en Wattpad. Abre el plugin en WebView para iniciar sesión o ingresa tu usuario de Wattpad en la configuración.',
+    );
+  }
+
+  private async fetchReadingListStories(
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const username = await this.resolveReadingListUsername();
+    const limit = 5;
+    const offset = Math.max(pageNo - 1, 0) * limit;
+    const listsUrl =
+      `${SITE}/api/v3/users/${encodeURIComponent(username)}/lists` +
+      `?fields=${encodeURIComponent('lists(id,name,numStories,stories(id,title,cover)),nextUrl')}` +
+      `&limit=${limit}&offset=${offset}`;
+    const listsData = await this.fetchJson(listsUrl);
+    const lists =
+      isRecord(listsData) && Array.isArray(listsData.lists)
+        ? listsData.lists.filter(isRecord)
+        : [];
+    if (lists.length === 0) return [];
+
+    const items: Plugin.NovelItem[] = [];
+    const seenIds = new Set<string>();
+
+    const pushStories = (rawStories: unknown[]) => {
+      for (const story of rawStories.filter(isWattpadStory)) {
+        const id = String(story.id);
+        if (!story.title || seenIds.has(id)) continue;
+        seenIds.add(id);
+        items.push({
+          name: story.title,
+          path: id,
+          cover: story.cover || undefined,
+        });
+      }
+    };
+
+    for (const list of lists) {
+      const inlineStories = Array.isArray(list.stories) ? list.stories : [];
+      const total = typeof list.numStories === 'number' ? list.numStories : 0;
+      const listId = list.id != null ? String(list.id) : '';
+
+      if (listId && total > inlineStories.length) {
+        let nextUrl: string | null =
+          `${SITE}/api/v3/lists/${encodeURIComponent(listId)}/stories` +
+          `?limit=100&offset=0&fields=${encodeURIComponent('stories(id,title,cover),nextUrl')}`;
+        let guard = 0;
+        while (nextUrl && guard < 5) {
+          guard += 1;
+          const pageData = await this.fetchJson(nextUrl);
+          if (isRecord(pageData) && Array.isArray(pageData.stories)) {
+            pushStories(pageData.stories);
+          }
+          nextUrl =
+            isRecord(pageData) && typeof pageData.nextUrl === 'string'
+              ? pageData.nextUrl
+              : null;
+        }
+      } else {
+        pushStories(inlineStories);
+      }
+    }
+
+    return items;
+  }
+
   async popularNovels(
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    const source = options?.filters?.source?.value as string | undefined;
+    if (source === 'reading-lists') {
+      return this.fetchReadingListStories(pageNo);
+    }
+
     const genre = options?.filters?.genre?.value as string | undefined;
     const language =
       (options?.filters?.language?.value as string | undefined) ??

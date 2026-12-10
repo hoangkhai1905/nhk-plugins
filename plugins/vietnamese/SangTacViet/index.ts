@@ -336,7 +336,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
   get site() {
     return DOMAINS[this.selectedDomain] || SITE;
   }
-  version = '1.1.4';
+  version = '1.1.5';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -492,11 +492,98 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     return novels;
   }
 
+  private async fetchUserBookshelf(
+    method: 'bookmarked' | 'mybook',
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const url = new URL(`${this.site}/mobile/booklist.php`);
+    url.searchParams.set('method', method);
+    url.searchParams.set('p', String(Math.max(0, pageNo - 1)));
+
+    const res = await fetchApi(url.toString(), {
+      headers: {
+        'x-stv-transport': 'app',
+        'x-requested-with': 'com.sangtacviet.mobilereader',
+        Accept: 'application/json',
+        Referer: `${this.site}/`,
+      },
+    });
+    if (!res.ok) {
+      throw new Error(
+        `Không thể tải tủ sách Sáng Tác Việt (HTTP ${res.status}).`,
+      );
+    }
+
+    const data = (await res.json()) as {
+      code?: number;
+      text?: string;
+      message?: string;
+      list?: {
+        id?: string | number;
+        bookid?: string | number;
+        host?: string;
+        name?: string;
+        tname?: string;
+        hname?: string;
+        title?: string;
+        thumb?: string;
+        cover?: string;
+      }[];
+    };
+
+    const rawMsg = String(data?.text || data?.message || '');
+    if (
+      data?.code === 102 ||
+      /permission denied|chưa đăng nhập|not login/i.test(rawMsg)
+    ) {
+      throw new Error(
+        'Bạn chưa đăng nhập Sáng Tác Việt. Hãy mở WebView của nguồn để đăng nhập trước.',
+      );
+    }
+
+    const items = Array.isArray(data?.list) ? data.list : [];
+    const novels: Plugin.NovelItem[] = [];
+    for (const item of items) {
+      const host = String(item?.host || '').trim();
+      const id = String(item?.id ?? item?.bookid ?? '').trim();
+      if (!host || !id) continue;
+
+      const name =
+        String(
+          item?.tname || item?.name || item?.title || item?.hname || '',
+        ).trim() || `${host} | ${id}`;
+      const rawThumb =
+        typeof item?.thumb === 'string'
+          ? item.thumb
+          : typeof item?.cover === 'string'
+            ? item.cover
+            : '';
+      const cover = rawThumb
+        ? this.fixCoverUrl(
+            rawThumb.startsWith('http') ? rawThumb : `${this.site}${rawThumb}`,
+          )
+        : undefined;
+
+      novels.push({
+        name,
+        path: `/truyen/${host}/1/${id}/`,
+        cover,
+      });
+    }
+
+    return novels;
+  }
+
   async popularNovels(
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
     const { filters } = options;
+    const library = filters?.library?.value || '';
+    if (library === 'bookmarked' || library === 'mybook') {
+      return this.fetchUserBookshelf(library, pageNo);
+    }
+
     let sort = options.showLatestNovels ? 'update' : 'view';
     let minc = '0';
     let category = '';

@@ -49,7 +49,7 @@ class DocLNPlugin implements Plugin.PluginBase {
   name = 'DocLN';
   icon = 'icon.png';
   site = 'https://docln.sbs';
-  version = '1.0.1';
+  version = '1.0.2';
   filters = filters;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -80,7 +80,9 @@ class DocLNPlugin implements Plugin.PluginBase {
     return Boolean(storage.get('showTitleInfo'));
   }
 
-  private async loadDocument(pathOrUrl: string): Promise<CheerioAPI> {
+  private async loadDocumentWithResponse(
+    pathOrUrl: string,
+  ): Promise<{ $: CheerioAPI; response: Response }> {
     const targetUrl = pathOrUrl.startsWith('http')
       ? pathOrUrl
       : `${this.site}${urlToPath(pathOrUrl)}`;
@@ -100,7 +102,108 @@ class DocLNPlugin implements Plugin.PluginBase {
       );
     }
 
+    return { $, response };
+  }
+
+  private async loadDocument(pathOrUrl: string): Promise<CheerioAPI> {
+    const { $ } = await this.loadDocumentWithResponse(pathOrUrl);
     return $;
+  }
+
+  private extractShelfNovelPath(rawHref: string | undefined): string {
+    const raw = rawHref ? urlToPath(rawHref) : '';
+    const pathname = raw.split('?')[0].split('#')[0].replace(/\/+$/, '');
+    if (!/^\/(?:truyen|sang-tac|ai-dich)\/[^/]+$/.test(pathname)) return '';
+    return pathname;
+  }
+
+  private parseBookshelfNovels($: CheerioAPI): Plugin.NovelItem[] {
+    const cardResults = this.parseNovelCards($);
+    if (cardResults.length > 0) return cardResults;
+
+    const novels: Plugin.NovelItem[] = [];
+    const seen = new Set<string>();
+
+    const containers = $(
+      'table.listext-table tbody tr, table.listext-table tr, .listall-item, .bookmark-item',
+    );
+
+    const inspectLink = (
+      link: ReturnType<CheerioAPI>,
+      scope: ReturnType<CheerioAPI>,
+    ) => {
+      const path = this.extractShelfNovelPath(link.attr('href'));
+      if (!path || seen.has(path)) return;
+      const name =
+        link.attr('title')?.trim() || link.text().replace(/\s+/g, ' ').trim();
+      if (!name) return;
+
+      seen.add(path);
+      const ratioEl = scope.find('.img-in-ratio').first();
+      const imgEl = scope.find('img').first();
+      const rawCover =
+        ratioEl.attr('data-bg') ||
+        ratioEl.attr('style')?.match(/url\(['"]?(.*?)['"]?\)/i)?.[1] ||
+        imgEl.attr('data-src') ||
+        imgEl.attr('src');
+
+      novels.push({
+        name,
+        path,
+        cover: resolveAssetUrl(rawCover, this.site),
+      });
+    };
+
+    containers.each((_, row) => {
+      const scope = $(row);
+      const link = scope
+        .find(
+          '.series-name a, .series-title a, a[href*="/truyen/"], a[href*="/sang-tac/"], a[href*="/ai-dich/"]',
+        )
+        .first();
+      if (link.length) inspectLink(link, scope);
+    });
+
+    if (novels.length > 0) return novels;
+
+    $(
+      'main a[href*="/truyen/"], main a[href*="/sang-tac/"], main a[href*="/ai-dich/"]',
+    ).each((_, element) => {
+      const link = $(element);
+      inspectLink(link, link.closest('tr, li, div'));
+    });
+
+    return novels;
+  }
+
+  private async fetchBookshelf(pageNo: number): Promise<Plugin.NovelItem[]> {
+    const url = new URL(`${this.site}/ke-sach`);
+    if (pageNo > 1) {
+      url.searchParams.set('page', String(pageNo));
+    }
+
+    const { $, response } = await this.loadDocumentWithResponse(url.toString());
+    const finalUrl = (response.url || '').toLowerCase();
+    const looksLikeLoginPage =
+      finalUrl.includes('/login') ||
+      ($('form[action*="/login"]').length > 0 &&
+        $('a[href*="/logout"]').length === 0 &&
+        $('form#logout-form').length === 0);
+
+    if (looksLikeLoginPage) {
+      throw new Error(
+        'Bạn chưa đăng nhập DocLN. Hãy mở WebView của nguồn để đăng nhập trước.',
+      );
+    }
+
+    if (pageNo > 1) {
+      const pageNums = $('.paging_item.page_num');
+      if (pageNums.length === 0) return [];
+      const current = $('.paging_item.current').first().text().trim();
+      if (current && current !== String(pageNo)) return [];
+    }
+
+    return this.parseBookshelfNovels($);
   }
 
   private parseNovelCards($: CheerioAPI): Plugin.NovelItem[] {
@@ -138,6 +241,12 @@ class DocLNPlugin implements Plugin.PluginBase {
       showLatestNovels,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    const bookshelf =
+      appliedFilters?.bookshelf?.value ?? this.filters.bookshelf.value;
+    if (bookshelf === 'ke-sach') {
+      return this.fetchBookshelf(pageNo);
+    }
+
     const url = new URL(`${this.site}/tim-kiem-nang-cao`);
 
     const title = appliedFilters?.title?.value ?? this.filters.title.value;

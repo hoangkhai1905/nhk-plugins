@@ -18,7 +18,7 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
   name = 'Pixiv Novel';
   icon = 'icon.png';
   site = 'https://www.pixiv.net';
-  version = '1.1.2';
+  version = '1.1.3';
 
   get imageRequestInit() {
     return {
@@ -53,14 +53,84 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
     return json.body;
   }
 
+  private async getCurrentUserId(): Promise<string | null> {
+    const res = await fetchApi(`${this.site}/ajax/user/self?lang=en`, {
+      headers: this.headers,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      userData?: { id?: string | number } | null;
+      body?: { userData?: { id?: string | number } | null };
+    };
+    const id = json?.userData?.id ?? json?.body?.userData?.id;
+    return id != null && String(id).trim() ? String(id).trim() : null;
+  }
+
+  private async fetchUserBookmarks(
+    pageNo: number,
+    rest: 'show' | 'hide',
+  ): Promise<Plugin.NovelItem[]> {
+    const userId = await this.getCurrentUserId();
+    if (!userId) {
+      throw new Error(
+        'Please log in to Pixiv via WebView to view your bookmarks. / ブックマークを表示するには、WebViewからPixivにログインしてください。',
+      );
+    }
+
+    const limit = 48;
+    const offset = Math.max(0, pageNo - 1) * limit;
+    const url = new URL(
+      `${this.site}/ajax/user/${encodeURIComponent(userId)}/novels/bookmarks`,
+    );
+    url.searchParams.set('tag', '');
+    url.searchParams.set('offset', String(offset));
+    url.searchParams.set('limit', String(limit));
+    url.searchParams.set('rest', rest);
+    url.searchParams.set('lang', 'en');
+
+    const body = await this.fetchJson(url.toString());
+    const works = Array.isArray(body?.works) ? body.works : [];
+    const novels: Plugin.NovelItem[] = [];
+    const seenPaths = new Set<string>();
+
+    for (const item of works) {
+      const path = item.seriesId
+        ? `/novel/series/${item.seriesId}`
+        : item.id
+          ? `/novel/show.php?id=${item.id}`
+          : '';
+      if (!path || seenPaths.has(path)) continue;
+      seenPaths.add(path);
+
+      novels.push({
+        name:
+          (item.seriesId ? item.seriesTitle : undefined) ||
+          item.title ||
+          'Untitled',
+        path,
+        cover: item.url || undefined,
+      });
+    }
+
+    return novels;
+  }
+
   /**
-   * Get popular novel series from genre page
+   * Get popular novel series from genre page or logged-in user bookmarks
    * Supports genre-specific and R-18 sub-category URLs
    */
   async popularNovels(
     pageNo: number,
     options: Plugin.PopularNovelsOptions<Filters>,
   ): Promise<Plugin.NovelItem[]> {
+    const source = (options.filters?.source?.value as string) || '';
+    if (source === 'bookmarks_public' || source === 'bookmarks_private') {
+      return this.fetchUserBookmarks(
+        pageNo,
+        source === 'bookmarks_private' ? 'hide' : 'show',
+      );
+    }
+
     if (pageNo > 1) return [];
 
     const mode = (options.filters?.mode?.value as string) || 'safe';
@@ -330,6 +400,31 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
   get filters(): Filters {
     const getLabel = (jp: string, en: string) => `${jp} (${en})`;
     return {
+      source: {
+        type: FilterTypes.Picker,
+        label: getLabel('表示内容', 'Source'),
+        value: '',
+        options: [
+          {
+            label: getLabel('ジャンル別一覧', 'Genre Browse'),
+            value: '',
+          },
+          {
+            label: getLabel(
+              'ブックマーク・公開 (※要ログイン)',
+              'My Public Bookmarks (Login Required)',
+            ),
+            value: 'bookmarks_public',
+          },
+          {
+            label: getLabel(
+              'ブックマーク・非公開 (※要ログイン)',
+              'My Private Bookmarks (Login Required)',
+            ),
+            value: 'bookmarks_private',
+          },
+        ],
+      },
       mode: {
         type: FilterTypes.Picker,
         label: getLabel('モード', 'Mode'),
