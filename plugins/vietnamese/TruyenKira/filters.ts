@@ -1,6 +1,23 @@
 import { Filters, FilterTypes } from '@libs/filterInputs';
 
 export default {
+  library: {
+    type: FilterTypes.Picker,
+    label: 'Tủ truyện cá nhân',
+    value: '',
+    options: [
+      { label: 'Mặc định (Danh sách công khai)', value: '' },
+      {
+        label: 'Yêu thích / Theo dõi (Mở WebView để đồng bộ)',
+        value: 'followed',
+      },
+      { label: 'Lịch sử đang đọc (Cần đăng nhập)', value: 'reading-history' },
+      {
+        label: 'Truyện đã mua / mở khóa (Cần đăng nhập)',
+        value: 'purchased',
+      },
+    ],
+  },
   sort: {
     type: FilterTypes.Picker,
     label: 'Sắp xếp',

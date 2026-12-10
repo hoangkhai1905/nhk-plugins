@@ -1,5 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 
 import { Plugin } from '@/types/plugin';
 
@@ -64,7 +65,8 @@ class TruyenKiraPlugin implements Plugin.PluginBase {
   name = 'TruyenKira';
   site = SITE;
   icon = 'icon.png';
-  version = '1.0.2';
+  version = '1.0.3';
+  webStorageUtilized = true;
   customCSS = 'style.css';
   customJS = 'index.js';
   filters = filters;
@@ -91,6 +93,124 @@ class TruyenKiraPlugin implements Plugin.PluginBase {
     };
   }
 
+  private async fetchLibrary(
+    mode: 'followed' | 'reading-history' | 'purchased',
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    if (mode === 'followed') {
+      if (pageNo > 1) return [];
+      const rawFollowed = storage.get('kirakira_followed');
+      let parsed: unknown = rawFollowed;
+      if (typeof rawFollowed === 'string') {
+        try {
+          parsed = JSON.parse(rawFollowed);
+        } catch {
+          parsed = [];
+        }
+      }
+      const list = Array.isArray(parsed) ? parsed : [];
+      const items: Plugin.NovelItem[] = [];
+      for (const entry of list) {
+        if (!entry || typeof entry !== 'object') continue;
+        const item = entry as {
+          id?: string | number;
+          title?: string;
+          thumbnail?: string;
+        };
+        if (!item.id || !item.title) continue;
+        items.push({
+          name: String(item.title),
+          path: `/comics/${String(item.id)}`,
+          cover: item.thumbnail ? String(item.thumbnail) : undefined,
+        });
+      }
+      if (items.length === 0) {
+        throw new Error(
+          'Chưa có truyện theo dõi trong bộ nhớ WebView. Hãy mở WebView của TruyenKira, truy cập Tủ truyện rồi đóng lại để đồng bộ.',
+        );
+      }
+      return items;
+    }
+
+    const token = String(storage.get('auth_token') || '').trim();
+    if (!token) {
+      throw new Error(
+        'Bạn chưa đăng nhập TruyenKira. Hãy mở WebView của nguồn để đăng nhập rồi đóng lại.',
+      );
+    }
+
+    const headers = {
+      ...this.requestHeaders,
+      Authorization: `Bearer ${token}`,
+    };
+
+    if (mode === 'purchased') {
+      if (pageNo > 1) return [];
+      const res = await fetchApi(`${API}/users/me/purchased-comics`, {
+        headers,
+      });
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(
+          'Phiên đăng nhập TruyenKira đã hết hạn. Hãy mở WebView để đăng nhập lại.',
+        );
+      }
+      if (!res.ok) {
+        throw new Error(`Request failed ${res.status}: purchased-comics`);
+      }
+      const json = (await res.json().catch(() => null)) as {
+        data?: {
+          items?: {
+            id?: string | number;
+            comicId?: string | number;
+            title?: string;
+            comicTitle?: string;
+            thumbnail?: string;
+          }[];
+        };
+      } | null;
+
+      return (json?.data?.items || [])
+        .filter(item => item && (item.comicId || item.id))
+        .map(item => ({
+          name: String(item.title || item.comicTitle || 'Truyện'),
+          path: `/comics/${String(item.comicId || item.id)}`,
+          cover: item.thumbnail || undefined,
+        }));
+    }
+
+    const res = await fetchApi(
+      `${API}/users/me/reading-history?page=${pageNo}`,
+      { headers },
+    );
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        'Phiên đăng nhập TruyenKira đã hết hạn. Hãy mở WebView để đăng nhập lại.',
+      );
+    }
+    if (!res.ok) {
+      throw new Error(`Request failed ${res.status}: reading-history`);
+    }
+    const json = (await res.json().catch(() => null)) as {
+      data?: {
+        history?: {
+          comicId?: string | number;
+          title?: string;
+          comicTitle?: string;
+          thumbnail?: string;
+          comicThumbnail?: string;
+        }[];
+      };
+    } | null;
+
+    return (json?.data?.history || [])
+      .filter(item => item && item.comicId)
+      .map(item => ({
+        name: String(item.title || item.comicTitle || 'Truyện'),
+        path: `/comics/${String(item.comicId)}`,
+        cover: item.thumbnail || item.comicThumbnail || undefined,
+      }));
+  }
+
   async popularNovels(
     pageNo: number,
     {
@@ -98,6 +218,15 @@ class TruyenKiraPlugin implements Plugin.PluginBase {
       showLatestNovels,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    const library = activeFilters?.library?.value;
+    if (
+      library === 'followed' ||
+      library === 'reading-history' ||
+      library === 'purchased'
+    ) {
+      return this.fetchLibrary(library, pageNo);
+    }
+
     const sort =
       activeFilters?.sort?.value ??
       (showLatestNovels ? 'updated' : this.filters.sort.value);

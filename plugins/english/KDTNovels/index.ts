@@ -95,11 +95,20 @@ class KDTNovelsPlugin implements Plugin.PluginBase {
   name = 'KDT Novels';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.1';
+  version = '1.0.2';
   customJS = 'reader.js';
   customCSS = 'reader.css';
 
   filters = {
+    source: {
+      type: FilterTypes.Picker,
+      label: 'Source',
+      value: '',
+      options: [
+        { label: 'All Novels (Browse)', value: '' },
+        { label: 'My Library (Login Required)', value: 'library' },
+      ],
+    },
     genre: {
       type: FilterTypes.Picker,
       label: 'Genre',
@@ -191,6 +200,46 @@ class KDTNovelsPlugin implements Plugin.PluginBase {
     return novels;
   }
 
+  private async fetchLibrary(pageNo: number): Promise<Plugin.NovelItem[]> {
+    if (pageNo > 1) return [];
+    const url = SITE + 'library/';
+    const r = await fetchApi(url, { headers: HEADERS });
+    if (!r.ok) {
+      throw fail(
+        'KDT Novels returned HTTP ' + r.status + ' for ' + url,
+        r.status,
+      );
+    }
+    const html = await r.text();
+    if (
+      (r.url || '').includes('/login') ||
+      html.includes('NEXT_REDIRECT;replace;/login')
+    ) {
+      throw fail(
+        'Not logged in to KDT Novels. Open this plugin in WebView to sign in first.',
+      );
+    }
+
+    const $ = parseHTML(html);
+    const novels: Plugin.NovelItem[] = [];
+    const seen = new Set<string>();
+    $('main a[href^="/series/"]').each((_, el) => {
+      const link = $(el);
+      const href = (link.attr('href') || '').slice(1);
+      if (!href || seen.has(href)) return;
+      const titleEl = link.find('h3').first();
+      const name = (titleEl.attr('title') || titleEl.text()).trim();
+      if (!name) return;
+      seen.add(href);
+      novels.push({
+        name,
+        path: href,
+        cover: this.absolute(link.find('img').first().attr('src')),
+      });
+    });
+    return novels;
+  }
+
   async popularNovels(
     pageNo: number,
     {
@@ -198,6 +247,10 @@ class KDTNovelsPlugin implements Plugin.PluginBase {
       filters,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    if (filters?.source?.value === 'library') {
+      return this.fetchLibrary(pageNo);
+    }
+
     let url = SITE + 'search/?page=' + pageNo;
     if (!showLatestNovels && filters?.genre?.value) {
       url += '&genre=' + encodeURIComponent(filters.genre.value);

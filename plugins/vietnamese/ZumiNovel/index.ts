@@ -146,7 +146,8 @@ class ZumiNovelPlugin implements Plugin.PluginBase {
   name = 'ZumiNovel';
   icon = 'icon.png';
   site = SITE;
-  version = '1.1.2';
+  version = '1.1.3';
+  webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
     showRaw: {
@@ -229,11 +230,73 @@ class ZumiNovelPlugin implements Plugin.PluginBase {
     return items;
   }
 
+  private async fetchUserLibrary(
+    mode: 'bookmarks' | 'following',
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const rawToken = String(storage.get('auth_token') || '').trim();
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Referer: `${this.site}/library`,
+    };
+    if (rawToken) {
+      headers.Authorization = `Bearer ${rawToken}`;
+    }
+
+    const meRes = await fetchApi(`${this.site}/api/auth/me`, { headers });
+    if (meRes.status === 401 || meRes.status === 403 || !meRes.ok) {
+      throw new Error(
+        'Bạn chưa đăng nhập ZumiNovel. Hãy mở WebView của nguồn để đăng nhập trước.',
+      );
+    }
+
+    const meJson = (await meRes.json().catch(() => null)) as {
+      user?: {
+        bookmarks?: unknown[];
+        following?: unknown[];
+      };
+    } | null;
+    if (!meJson?.user) {
+      throw new Error(
+        'Bạn chưa đăng nhập ZumiNovel. Hãy mở WebView của nguồn để đăng nhập trước.',
+      );
+    }
+
+    const rawList =
+      mode === 'following' ? meJson.user.following : meJson.user.bookmarks;
+    const allIds = (Array.isArray(rawList) ? rawList : [])
+      .map(entry => {
+        if (typeof entry === 'string') return entry.trim();
+        if (entry && typeof entry === 'object') {
+          const obj = entry as { novelId?: string; id?: string; _id?: string };
+          return String(obj.novelId || obj.id || obj._id || '').trim();
+        }
+        return '';
+      })
+      .filter(Boolean);
+
+    const pageSize = 50;
+    const start = Math.max(0, pageNo - 1) * pageSize;
+    const pageIds = allIds.slice(start, start + pageSize);
+    if (pageIds.length === 0) return [];
+
+    const qs = new URLSearchParams({
+      ids: pageIds.join(','),
+      limit: String(pageIds.length),
+      includeDescription: 'false',
+    });
+    return this.fetchNovels(qs.toString());
+  }
+
   async popularNovels(
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
     const filters = options.filters;
+    const library = filters?.library?.value;
+    if (library === 'bookmarks' || library === 'following') {
+      return this.fetchUserLibrary(library, pageNo);
+    }
 
     let sort = filters?.sort?.value;
     if (!sort) sort = options.showLatestNovels ? 'updated' : 'views';
@@ -459,6 +522,16 @@ class ZumiNovelPlugin implements Plugin.PluginBase {
 
   // ── Filters ────────────────────────────────────────
   filters = {
+    library: {
+      type: FilterTypes.Picker,
+      label: 'Tủ sách cá nhân',
+      value: '',
+      options: [
+        { label: 'Mặc định (Danh sách công khai)', value: '' },
+        { label: 'Tủ sách đã lưu (Cần đăng nhập)', value: 'bookmarks' },
+        { label: 'Đang theo dõi (Cần đăng nhập)', value: 'following' },
+      ],
+    },
     status: {
       type: FilterTypes.Picker,
       label: 'Trạng thái',

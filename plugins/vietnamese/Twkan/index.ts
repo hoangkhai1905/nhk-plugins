@@ -1,4 +1,5 @@
-import { fetchText } from '@libs/fetch';
+import { fetchApi, fetchText } from '@libs/fetch';
+import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
 import { load as loadCheerio } from 'cheerio';
 
@@ -9,7 +10,19 @@ class TwkanPlugin implements Plugin.PluginBase {
   name = 'Twkan';
   icon = 'icon.png';
   site = 'https://twkan.com';
-  version = '1.0.2';
+  version = '1.0.3';
+
+  filters = {
+    source: {
+      type: FilterTypes.Picker,
+      label: 'Nguồn danh sách',
+      value: '',
+      options: [
+        { label: 'Mặc định (Phổ biến / Mới nhất)', value: '' },
+        { label: 'Tủ sách cá nhân / 書架 (Cần đăng nhập)', value: 'bookcase' },
+      ],
+    },
+  } satisfies Filters;
 
   private chapterLinkRegex = /txt\/\d+\/\d+$/;
 
@@ -23,10 +36,63 @@ class TwkanPlugin implements Plugin.PluginBase {
     return NovelStatus.Unknown;
   }
 
+  private async fetchBookcase(pageNo: number): Promise<Plugin.NovelItem[]> {
+    if (pageNo > 1) return [];
+    const res = await fetchApi(`${this.site}/bookcase`);
+    if (!res.ok) {
+      throw new Error(`Không thể tải tủ sách Twkan (HTTP ${res.status}).`);
+    }
+    const html = await res.text();
+    const $ = loadCheerio(html);
+    const title = $('title').text();
+    const looksLikeLogin =
+      (res.url || '').toLowerCase().includes('login') ||
+      /登錄|登录/.test(title) ||
+      $('form[action*="login"], input[name="password"]').length > 0;
+    if (looksLikeLogin) {
+      throw new Error(
+        'Bạn chưa đăng nhập Twkan. Hãy mở WebView của nguồn để đăng nhập trước.',
+      );
+    }
+
+    const novels: Plugin.NovelItem[] = [];
+    const seen = new Set<string>();
+    $('a[href*="/book/"]').each((_, el) => {
+      const link = $(el);
+      const href = link.attr('href') || '';
+      if (!/\/book\/\d+\.html$/.test(href)) return;
+      const path = href.replace(this.site, '');
+      if (!path || seen.has(path)) return;
+      const name = link.text().trim();
+      if (!name) return;
+      seen.add(path);
+
+      const container = link.closest('li, tr, div');
+      const rawCover =
+        container.find('img').first().attr('data-src') ||
+        container.find('img').first().attr('src') ||
+        '';
+      const cover = rawCover
+        ? rawCover.startsWith('/')
+          ? this.site + rawCover
+          : rawCover
+        : undefined;
+      novels.push({ name, path, cover });
+    });
+    return novels;
+  }
+
   async popularNovels(
     pageNo: number,
-    { showLatestNovels }: Plugin.PopularNovelsOptions,
+    {
+      showLatestNovels,
+      filters,
+    }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    if (filters?.source?.value === 'bookcase') {
+      return this.fetchBookcase(pageNo);
+    }
+
     const url = showLatestNovels
       ? `${this.site}/last`
       : `${this.site}/novels/newhot_0_0_${pageNo}.html`;

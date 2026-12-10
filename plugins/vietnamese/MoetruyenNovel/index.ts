@@ -1,4 +1,4 @@
-import { fetchText } from '@libs/fetch';
+import { fetchApi, fetchText } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
 import { type Cheerio, type CheerioAPI, load } from 'cheerio';
 
@@ -156,13 +156,69 @@ class MoetruyenNovelPlugin implements Plugin.PluginBase {
   name = 'Moetruyen Novel';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.6';
+  version = '1.0.7';
   filters = filters;
+
+  private async fetchUserBookmarks(
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const url = new URL('/account/bookmarks', this.site);
+    url.searchParams.set('page', String(pageNo));
+    url.searchParams.set('limit', '20');
+    url.searchParams.set('sort', 'new');
+
+    const res = await fetchApi(url.toString(), {
+      headers: {
+        Accept: 'application/json',
+        Referer: `${this.site}/account/saved`,
+      },
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        'Bạn chưa đăng nhập Mòe Truyện. Hãy mở WebView của nguồn để đăng nhập trước.',
+      );
+    }
+    if (!res.ok) {
+      throw new Error(`Không thể tải danh sách đã lưu (HTTP ${res.status}).`);
+    }
+
+    const data = (await res.json().catch(() => null)) as {
+      items?: {
+        contentType?: string;
+        mangaTitle?: string;
+        mangaUrl?: string;
+        mangaCover?: string;
+      }[];
+    } | null;
+
+    const items: Plugin.NovelItem[] = [];
+    for (const raw of data?.items || []) {
+      const urlPath = raw?.mangaUrl ? pathOf(raw.mangaUrl) : '';
+      if (!urlPath.startsWith('/novel/')) continue;
+      const name = String(raw?.mangaTitle || '').trim();
+      if (!name) continue;
+
+      const rawCover = String(raw?.mangaCover || '').trim();
+      const cover = rawCover
+        ? /^https?:\/\//i.test(rawCover)
+          ? rawCover
+          : `${this.site}${rawCover.startsWith('/') ? '' : '/'}${rawCover}`
+        : undefined;
+
+      items.push({ name, path: urlPath, cover });
+    }
+
+    return items;
+  }
 
   async popularNovels(
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ) {
+    if (options.filters?.source?.value === 'bookmarks') {
+      return this.fetchUserBookmarks(pageNo);
+    }
+
     const params = new URLSearchParams({ page: String(pageNo) });
     const sort = options.showLatestNovels
       ? 'updated_desc'

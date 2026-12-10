@@ -1,6 +1,15 @@
 import { Filters, FilterTypes } from '@libs/filterInputs';
 
 export default {
+  source: {
+    type: FilterTypes.Picker,
+    label: 'Nguồn danh sách',
+    value: '',
+    options: [
+      { label: 'Mặc định (Kho truyện chữ)', value: '' },
+      { label: 'Đã lưu / Theo dõi (Cần đăng nhập)', value: 'bookmarks' },
+    ],
+  },
   sort: {
     type: FilterTypes.Picker,
     label: 'Sắp xếp theo',

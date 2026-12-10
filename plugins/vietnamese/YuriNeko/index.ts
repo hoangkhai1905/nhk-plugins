@@ -1,5 +1,6 @@
 import { fetchApi, fetchText } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 
 import { Plugin } from '@/types/plugin';
 
@@ -94,7 +95,8 @@ class YuriNekoPlugin implements Plugin.PluginBase {
   name = 'YuriNeko';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.2';
+  version = '1.0.3';
+  webStorageUtilized = true;
 
   customCSS = 'style.css';
   customJS = 'custom.js';
@@ -123,6 +125,54 @@ class YuriNekoPlugin implements Plugin.PluginBase {
     };
   }
 
+  private async fetchUserBookmarks(
+    pageNo: number,
+    typeFilter?: string,
+  ): Promise<Plugin.NovelItem[]> {
+    const token = String(storage.get('accessToken') || '').trim();
+    const params = new URLSearchParams({
+      page: String(pageNo),
+      limit: String(LIST_LIMIT),
+    });
+    if (typeFilter) params.set('type', typeFilter);
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Referer: `${SITE}/favorites`,
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const res = await fetchApi(`${API}/bookmarks/me?${params.toString()}`, {
+      headers,
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        'Bạn chưa đăng nhập YuriNeko. Hãy mở WebView của nguồn để đăng nhập trước.',
+      );
+    }
+    if (!res.ok) {
+      throw new Error(`YuriNeko API /bookmarks/me -> HTTP ${res.status}`);
+    }
+
+    const payload = (await res.json().catch(() => null)) as {
+      data?: (MangaDto | { manga?: MangaDto })[];
+    } | null;
+
+    const items: Plugin.NovelItem[] = [];
+    for (const entry of payload?.data || []) {
+      const manga =
+        entry && typeof entry === 'object' && 'manga' in entry && entry.manga
+          ? entry.manga
+          : (entry as MangaDto);
+      if (manga?.slug && manga?.title) {
+        items.push(this.toNovelItem(manga));
+      }
+    }
+    return items;
+  }
+
   async popularNovels(
     pageNo: number,
     {
@@ -130,6 +180,10 @@ class YuriNekoPlugin implements Plugin.PluginBase {
       showLatestNovels,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    if (f?.source?.value === 'bookmarks') {
+      return this.fetchUserBookmarks(pageNo, f?.type?.value || undefined);
+    }
+
     const params = new URLSearchParams({
       page: String(pageNo),
       limit: String(LIST_LIMIT),
