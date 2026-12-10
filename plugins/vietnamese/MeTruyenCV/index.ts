@@ -1,16 +1,30 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { utf8ToBytes } from '@libs/utils';
-import { cbc } from '@nekori/aes';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { Buffer, encodeHtmlEntities, NodeCrypto } from '@nekori/utils';
+import { bytesToUtf8, utf8ToBytes } from '@libs/utils';
 
 import { Plugin } from '@/types/plugin';
+
+import {
+  aesCbcDecrypt,
+  aesCbcEncrypt,
+  base64ToBytes,
+  bytesToBase64,
+  sha1Hex,
+} from './crypto';
 
 const API_BASE = 'https://backend.metruyencv.com/api';
 const APP_ID = 'MeTruyenChu';
 const AES_KEY = 'aa4uCch7CR8KiBdQ';
+
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 // API decrypt by Captain
 
@@ -25,9 +39,8 @@ function generateSignature(urlPath: string): string {
 
   const key = utf8ToBytes(AES_KEY);
   const iv = utf8ToBytes(AES_KEY);
-  const cipher = cbc(key, iv);
-  const encrypted = cipher.encrypt(utf8ToBytes(payload));
-  return Buffer.from(encrypted).toString('base64');
+  const encrypted = aesCbcEncrypt(utf8ToBytes(payload), key, iv);
+  return bytesToBase64(encrypted);
 }
 
 function generateHash(): string {
@@ -41,21 +54,18 @@ function generateHash(): string {
 }
 
 function decryptContent(content: string, hash: string): string {
-  const seed = Buffer.from(hash + hash, 'binary')
-    .toString('base64')
-    .slice(0, 16);
-  const aesKey = NodeCrypto.createHash('sha1')
-    .update(seed)
-    .digest('hex')
-    .slice(0, 16);
+  const doubled = hash + hash;
+  const bytes = new Uint8Array(doubled.length);
+  for (let i = 0; i < doubled.length; i++) {
+    bytes[i] = doubled.charCodeAt(i) & 0xff;
+  }
+  const seed = bytesToBase64(bytes).slice(0, 16);
+  const aesKey = sha1Hex(seed).slice(0, 16);
 
   const key = utf8ToBytes(aesKey);
   const iv = utf8ToBytes(aesKey);
-  const decipher = cbc(key, iv);
-  const decrypted = decipher.decrypt(
-    new Uint8Array(Buffer.from(content, 'base64')),
-  );
-  return Buffer.from(decrypted).toString('utf8');
+  const decrypted = aesCbcDecrypt(base64ToBytes(content), key, iv);
+  return bytesToUtf8(decrypted);
 }
 
 async function apiGet(urlPath: string) {
@@ -98,12 +108,12 @@ type ApiListResponse<T> = {
   success: boolean;
 };
 
-class MeTruyenCVPlugin extends NekoriBasePlugin {
+class MeTruyenCVPlugin implements Plugin.PluginBase {
   id = 'metruyencv';
   name = 'MeTruyenCV';
   icon = 'icon.png';
   site = 'https://metruyencv.com';
-  version = '1.0.8';
+  version = '1.0.9';
 
   async popularNovels(
     pageNo: number,
@@ -185,7 +195,7 @@ class MeTruyenCVPlugin extends NekoriBasePlugin {
     return novel;
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const hash = generateHash();
     const urlPath = `chapters/${chapterPath}?hash=${hash}`;
     const json = await apiGet(urlPath);
@@ -198,15 +208,11 @@ class MeTruyenCVPlugin extends NekoriBasePlugin {
     if (!encrypted) throw new Error('Nội dung chương trống hoặc lỗi');
 
     const content = decryptContent(encrypted, hash);
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: content
-        .split('\n')
-        .filter(line => line.trim().length > 0)
-        .map(line => `<p>${encodeHtmlEntities(line.trim())}</p>`)
-        .join('<br>'),
-    };
+    return content
+      .split('\n')
+      .filter(line => line.trim().length > 0)
+      .map(line => `<p>${encodeHtmlEntities(line.trim())}</p>`)
+      .join('<br>');
   }
 
   async searchNovels(

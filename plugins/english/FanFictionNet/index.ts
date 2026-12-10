@@ -1,9 +1,5 @@
 import { fetchApi } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
-import { assertNoChallenge, checkResponse } from '@libs/pluginError';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
-import { getUserAgent } from '@nekori/utils';
 import { CheerioAPI, load } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -13,24 +9,40 @@ import filters from './filters';
 const CLOUDFLARE_MESSAGE =
   'FanFiction.Net requires Cloudflare verification. Open the site in WebView, complete the check, and try again.';
 
-class FanFictionNetPlugin extends NekoriBasePlugin {
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function assertPageAccessible(response: Response, html: string): void {
+  if (!response.ok) {
+    if (response.status === 403 || response.status === 503) {
+      throw new Error(`${CLOUDFLARE_MESSAGE} (HTTP ${response.status})`);
+    }
+    throw new Error(
+      `Failed to fetch FanFiction.Net (HTTP ${response.status}).`,
+    );
+  }
+
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error(CLOUDFLARE_MESSAGE);
+  }
+}
+
+class FanFictionNetPlugin implements Plugin.PluginBase {
   id = 'fanfiction.net';
   name = 'FanFiction.Net';
   icon = 'icon.png';
   site = 'https://www.fanfiction.net';
-  version = '1.0.0';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.MIXED;
+  version = '1.0.1';
   filters = filters;
-
-  private get requestHeaders(): Record<string, string> {
-    return {
-      'User-Agent': getUserAgent(),
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-      Referer: `${this.site}/`,
-    };
-  }
 
   imageRequestInit: Plugin.ImageRequestInit = {
     headers: {
@@ -67,12 +79,16 @@ class FanFictionNetPlugin extends NekoriBasePlugin {
       ? pathOrUrl
       : `${this.site}${this.normalizePath(pathOrUrl)}`;
 
-    const response = checkResponse(
-      await fetchApi(targetUrl, { headers: this.requestHeaders }),
-      { message: CLOUDFLARE_MESSAGE },
-    );
+    const response = await fetchApi(targetUrl, {
+      headers: {
+        Accept:
+          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Referer: `${this.site}/`,
+      },
+    });
     const html = await response.text();
-    assertNoChallenge(html, targetUrl, response.url, CLOUDFLARE_MESSAGE);
+    assertPageAccessible(response, html);
     return load(html);
   }
 
@@ -189,7 +205,6 @@ class FanFictionNetPlugin extends NekoriBasePlugin {
       ) {
         continue;
       }
-      // Skip standalone language segment (usually right after Rated:).
       if (
         parts.indexOf(part) === 1 &&
         !part.includes('/') &&
@@ -291,7 +306,7 @@ class FanFictionNetPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const $ = await this.fetchDocument(chapterPath);
     const storyContainer = $('#storytext, #storytextp').first();
 
@@ -305,11 +320,7 @@ class FanFictionNetPlugin extends NekoriBasePlugin {
       throw new Error('Chapter content is empty.');
     }
 
-    return {
-      html: `<div>\n${html}\n</div>`,
-      state: 'ready',
-      type: 'novel',
-    };
+    return `<div>\n${html}\n</div>`;
   }
 
   resolveUrl(path: string): string {

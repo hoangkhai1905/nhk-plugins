@@ -2,8 +2,6 @@ import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
 import { bytesToUtf8 } from '@libs/utils';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -54,14 +52,12 @@ function escapeAttr(text: string): string {
   return escapeHtml(text).replace(/"/g, '&quot;');
 }
 
-class FalooPlugin extends NekoriBasePlugin {
+class FalooPlugin implements Plugin.PluginBase {
   id = 'faloo.com';
   name = 'Faloo';
   icon = 'icon.png';
   site = 'https://www.faloo.com';
-  version = '1.0.1';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.UNSPECIFIED;
+  version = '1.0.2';
 
   imageRequestInit: Plugin.ImageRequestInit = {
     headers: {
@@ -482,7 +478,7 @@ class FalooPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const ids = this.parseChapterIds(chapterPath);
     if (!ids) {
       throw new Error(`Invalid Faloo chapter path: ${chapterPath}`);
@@ -524,16 +520,7 @@ class FalooPlugin extends NekoriBasePlugin {
     });
 
     if (hasCheckpointUi && !paragraphs.length && !imageUrls.length) {
-      return {
-        state: 'checkpoint',
-        type: 'novel',
-        html:
-          '<p>此章节为VIP付费章节，请在飞卢小说网登录并订阅后阅读。</p>' +
-          '<p>This VIP chapter requires logging into Faloo and subscribing to read.</p>',
-        checkpointMessage: 'VIP chapter requires Faloo login and subscription',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('VIP chapter requires Faloo login and subscription');
     }
 
     const textHtml = paragraphs
@@ -544,13 +531,13 @@ class FalooPlugin extends NekoriBasePlugin {
       .join('');
 
     if (textHtml && imageHtml) {
-      return { state: 'ready', type: 'mixed', html: `${textHtml}${imageHtml}` };
+      return `${textHtml}${imageHtml}`;
     }
     if (imageHtml) {
-      return { state: 'ready', type: 'image', html: imageHtml };
+      return imageHtml;
     }
     if (textHtml) {
-      return { state: 'ready', type: 'novel', html: textHtml };
+      return textHtml;
     }
 
     throw new Error('Faloo chapter content was empty or unavailable');

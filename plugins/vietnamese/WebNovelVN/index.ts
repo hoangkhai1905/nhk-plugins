@@ -1,27 +1,41 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { ContentWarning } from '@nekori/pluginMetadata';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
 
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response, search = false): Response {
+  if (response.ok || (search && response.status === 404)) return response;
+  throw new Error(`WebNovel.vn returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
+
 type CatalogNovel = { name?: unknown; slug?: unknown; img?: unknown };
 
-class WebNovelVNPlugin extends NekoriPagePlugin {
+class WebNovelVNPlugin implements Plugin.PagePlugin {
   id = 'webnovel.vn';
   name = 'WebNovel.vn';
   icon = 'icon.png';
   site = 'https://webnovel.vn';
-  version = '1.1.0';
-  contentWarning = ContentWarning.MIXED;
+  version = '1.1.1';
   filters = {
     genre: {
       label: 'Thể loại',
@@ -50,10 +64,10 @@ class WebNovelVNPlugin extends NekoriPagePlugin {
 
   private async read(path: string, listing = false) {
     const url = this.resolveUrl(path);
-    const response = checkResponse(await fetchApi(url), { search: listing });
+    const response = checkResponse(await fetchApi(url), listing);
     if (response.status === 404) return load('');
     const html = await response.text();
-    assertNoChallenge(html, url, response.url);
+    assertNoChallenge(html);
     return load(html);
   }
 
@@ -96,19 +110,18 @@ class WebNovelVNPlugin extends NekoriPagePlugin {
           type: 'cate_sort',
         }).toString(),
       }),
-      { search: true },
+      true,
     );
     if (response.status === 404) return [];
     const body = await response.text();
-    assertNoChallenge(body, url, response.url);
+    assertNoChallenge(body);
     let data: unknown;
     try {
       data = (JSON.parse(body) as { data?: unknown } | null)?.data;
     } catch {
-      throw createPluginError(PluginError.InvalidResponse);
+      throw new Error('Invalid JSON response');
     }
-    if (!Array.isArray(data))
-      throw createPluginError(PluginError.InvalidResponse);
+    if (!Array.isArray(data)) throw new Error('Invalid JSON response');
     const novels = new Map<string, Plugin.NovelItem>();
     for (const novel of data as (CatalogNovel | null)[]) {
       const slug = novel?.slug;
@@ -185,7 +198,7 @@ class WebNovelVNPlugin extends NekoriPagePlugin {
   ): Promise<Plugin.SourceNovel & { totalPages: number }> {
     const $ = await this.read(path);
     const name = $('.book-detail__title').first().text().trim();
-    if (!name) throw createPluginError(PluginError.NovelNotFound);
+    if (!name) throw new Error('Novel not found');
     const cover = $('.book-detail__cover img').first().attr('src');
     const state = $('.book-detail__status .status__text').text().trim();
     let totalPages = 1;
@@ -225,20 +238,21 @@ class WebNovelVNPlugin extends NekoriPagePlugin {
     return { chapters: this.chapters($, path) };
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const $ = await this.read(path);
     const content = $('#chapter-c').first();
     if (content.find('.unlock__chapter').length) {
-      throw createPluginError(PluginError.AuthRequired, {
-        message: 'Chương này cần được mở khóa trên WebNovel.vn.',
-        url: this.resolveUrl(path),
-      });
+      throw new Error('Chương này cần được mở khóa trên WebNovel.vn.');
     }
     content.find('.bastorypush, script, style, form, iframe, ins').remove();
     const html = content.html()?.trim();
     if (!html || !content.text().trim())
-      throw createPluginError(PluginError.EmptyContent);
-    return { state: 'ready', type: 'novel', html };
+      throw new Error('Chapter content is empty');
+    return html;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
 }
 

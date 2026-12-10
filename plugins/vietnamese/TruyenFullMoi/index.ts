@@ -1,25 +1,39 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { ContentWarning } from '@nekori/pluginMetadata';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
 
-class TruyenFullMoiPlugin extends NekoriPagePlugin {
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response, search = false): Response {
+  if (response.ok || (search && response.status === 404)) return response;
+  throw new Error(`TruyenFullMoi returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
+
+class TruyenFullMoiPlugin implements Plugin.PagePlugin {
   id = 'truyenfullmoi.net';
   name = 'Truyện Full Mới (Truyện Hay TQ)';
   icon = 'icon.png';
   site = 'https://truyenhaytq.com';
-  version = '1.1.0';
-  contentWarning = ContentWarning.MIXED;
+  version = '1.1.1';
   filters = {
     category: {
       label: 'Danh mục',
@@ -42,10 +56,10 @@ class TruyenFullMoiPlugin extends NekoriPagePlugin {
 
   private async page(path: string, listing = false) {
     const url = this.resolveUrl(path);
-    const response = checkResponse(await fetchApi(url), { search: listing });
+    const response = checkResponse(await fetchApi(url), listing);
     if (response.status === 404) return load('');
     const html = await response.text();
-    assertNoChallenge(html, url, response.url);
+    assertNoChallenge(html);
     return load(html);
   }
 
@@ -117,7 +131,7 @@ class TruyenFullMoiPlugin extends NekoriPagePlugin {
   ): Promise<Plugin.SourceNovel & { totalPages: number }> {
     const $ = await this.page(path);
     const name = $('h1, h3.title').first().text().trim();
-    if (!name) throw createPluginError(PluginError.NovelNotFound);
+    if (!name) throw new Error('Novel not found');
     const cover = $('img[itemprop="image"]').first().attr('src');
     const info = $('.info').first();
     const state = info
@@ -164,14 +178,18 @@ class TruyenFullMoiPlugin extends NekoriPagePlugin {
     };
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const $ = await this.page(path);
     const content = $('#chapter-c').first();
     content.find('script, style, form, iframe, ins').remove();
     const html = content.html()?.trim();
     if (!html || !content.text().trim())
-      throw createPluginError(PluginError.EmptyContent);
-    return { state: 'ready', type: 'novel', html };
+      throw new Error('Chapter content is empty');
+    return html;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
 }
 

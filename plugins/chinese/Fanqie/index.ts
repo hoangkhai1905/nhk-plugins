@@ -2,8 +2,6 @@ import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
 import { storage } from '@libs/storage';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -126,23 +124,12 @@ function extractInitialState(html: string): UnknownRecord | undefined {
   return undefined;
 }
 
-function resolveContentType(
-  hasText: boolean,
-  hasImages: boolean,
-): Plugin.ChapterContentType {
-  if (hasText && hasImages) return 'mixed';
-  if (hasImages) return 'image';
-  return 'novel';
-}
-
-class FanqiePlugin extends NekoriBasePlugin {
+class FanqiePlugin implements Plugin.PluginBase {
   id = 'fanqienovel.com';
   name = 'Fanqie';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.1';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.UNSPECIFIED;
+  version = '1.0.2';
 
   imageRequestInit: Plugin.ImageRequestInit = {
     headers: {
@@ -350,7 +337,7 @@ class FanqiePlugin extends NekoriBasePlugin {
   }
 
   private async fetchFromProxy(itemId: string): Promise<{
-    result?: Plugin.ChapterContent;
+    result?: string;
     error?: string;
   }> {
     const proxyBase = this.getProxyUrl();
@@ -390,7 +377,6 @@ class FanqiePlugin extends NekoriBasePlugin {
     }
 
     let html = body.html;
-    let hasText = body.hasText;
     if (authorSpeak) {
       const note = this.formatSummary(authorSpeak);
       if (note) {
@@ -399,16 +385,11 @@ class FanqiePlugin extends NekoriBasePlugin {
           .map(line => `<p>${escapeHtml(line)}</p>`)
           .join('');
         html += `<hr /><p><strong>作者有话说：</strong></p>${noteHtml}`;
-        hasText = true;
       }
     }
 
     return {
-      result: {
-        state: 'ready',
-        type: resolveContentType(hasText, body.hasImages),
-        html,
-      },
+      result: html,
     };
   }
 
@@ -867,7 +848,7 @@ class FanqiePlugin extends NekoriBasePlugin {
     return { html: parts.join(''), hasText, hasImages };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const itemId = this.extractChapterId(chapterPath);
     if (!itemId) {
       throw new Error(`Invalid Fanqie chapter path: ${chapterPath}`);
@@ -891,17 +872,7 @@ class FanqiePlugin extends NekoriBasePlugin {
       if (proxyAttempt.result) return proxyAttempt.result;
 
       if (/bdturing|captcha|verify/i.test(html)) {
-        return {
-          state: 'checkpoint',
-          type: 'novel',
-          html:
-            '<p>番茄小说触发了人机验证，请在浏览器中完成验证后重试。</p>' +
-            '<p>Fanqie triggered a verification challenge. Complete verification in the browser and retry.</p>',
-          checkpointMessage:
-            'Fanqie verification challenge required in browser',
-          noCache: true,
-          noPrefetch: true,
-        };
+        throw new Error('Fanqie verification challenge required in browser');
       }
       throw new Error(`Fanqie chapter state was not found for ${itemId}`);
     }
@@ -948,34 +919,13 @@ class FanqiePlugin extends NekoriBasePlugin {
       const proxyAttempt = await this.fetchFromProxy(itemId);
       if (proxyAttempt.result) return proxyAttempt.result;
 
-      const body = this.renderChapterBody(decodedContent);
-      const contentType = resolveContentType(body.hasText, body.hasImages);
-      const proxyNote = proxyAttempt.error
-        ? `<p>Proxy error: ${escapeHtml(proxyAttempt.error)}</p>`
-        : '';
-      const noticeHtml =
-        '<blockquote>' +
-        '<p><strong>章节已锁定 / Chapter Locked</strong></p>' +
-        (isPaidPublication
-          ? '<p>本书为出版或付费会员章节，请在设置中配置可用的内容代理服务器或登录番茄小说会员账号。</p>' +
-            '<p>This chapter belongs to a Fanqie paid/published book. Configure a working proxy URL or sign in with a Fanqie VIP account.</p>'
-          : '<p>番茄小说网页端仅开放前10章免费阅读。请在插件设置中填写可用的“Máy chủ nội dung (Proxy URL)”或登录番茄小说SVIP账号。</p>' +
-            '<p>Fanqie Web previews chapters after chapter 10. Configure a proxy server in plugin settings or sign in with a Fanqie SVIP account/cookie.</p>') +
-        proxyNote +
-        '</blockquote>';
-
-      return {
-        state: 'checkpoint',
-        type: contentType,
-        html: `${body.html}${noticeHtml}`,
-        checkpointMessage: proxyAttempt.error
+      throw new Error(
+        proxyAttempt.error
           ? `Locked chapter proxy failed (${proxyAttempt.error})`
           : isPaidPublication
             ? 'Fanqie paid publication chapter requires VIP login or proxy'
             : 'Chapters after chapter 10 on Fanqie Web require a proxy URL or SVIP login',
-        noCache: true,
-        noPrefetch: true,
-      };
+      );
     }
 
     const body = this.renderChapterBody(decodedContent);
@@ -983,14 +933,10 @@ class FanqiePlugin extends NekoriBasePlugin {
       throw new Error('Fanqie chapter content was empty or unavailable');
     }
 
-    return {
-      state: 'ready',
-      type: resolveContentType(body.hasText, body.hasImages),
-      html: body.html,
-    };
+    return body.html;
   }
 
-  override resolveUrl(path: string, isNovel = true): string {
+  resolveUrl(path: string, isNovel = true): string {
     if (isNovel) {
       const bookId = this.extractNovelId(path);
       if (bookId) return `${SITE}/page/${bookId}`;

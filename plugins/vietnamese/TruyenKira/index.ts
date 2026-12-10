@@ -1,12 +1,18 @@
 import { fetchApi } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
-import { encodeHtmlEntities } from '@nekori/utils';
 
 import { Plugin } from '@/types/plugin';
 
 import filters from './filters';
+
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 const SITE = 'https://truyenkira.net';
 const API = SITE.replace('://', '://api.');
@@ -53,16 +59,14 @@ type ChapterContentResponse = {
   chapter_name?: string;
 };
 
-class TruyenKiraPlugin extends NekoriBasePlugin {
+class TruyenKiraPlugin implements Plugin.PluginBase {
   id = 'truyenkira.vn';
   name = 'TruyenKira';
   site = SITE;
   icon = 'icon.png';
-  version = '1.0.1';
+  version = '1.0.2';
   customCSS = 'style.css';
   customJS = 'index.js';
-  contentType = ContentType.MIXED;
-  contentWarning = ContentWarning.SAFE;
   filters = filters;
 
   private readonly requestHeaders = {
@@ -190,7 +194,7 @@ class TruyenKiraPlugin extends NekoriBasePlugin {
     }
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const match = chapterPath.match(/\/chapters\/([^/]+)\/(\d+)/);
     if (!match) {
       throw new Error('Invalid chapter path: ' + chapterPath);
@@ -200,14 +204,7 @@ class TruyenKiraPlugin extends NekoriBasePlugin {
       headers: this.requestHeaders,
     });
     if (res.status === 401 || res.status === 402 || res.status === 403) {
-      return {
-        state: 'checkpoint',
-        type: 'image',
-        html: `<div><p>Chương này yêu cầu đăng nhập hoặc trả phí trên truyenkira.net.</p></div>`,
-        checkpointMessage: 'Chapter requires login or purchase',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('Chapter requires login or purchase');
     }
     if (!res.ok) {
       throw new Error(`Request failed ${res.status}: ${chapterPath}`);
@@ -224,11 +221,7 @@ class TruyenKiraPlugin extends NekoriBasePlugin {
             )}" alt="Page ${img.page}" loading="lazy" /></figure>`,
         )
         .join('\n');
-      return {
-        state: 'ready',
-        type: 'image',
-        html: `<div class="truyenkira-pages">\n${figures}\n</div>`,
-      };
+      return `<div class="truyenkira-pages">\n${figures}\n</div>`;
     }
 
     const text = (data.textContent || '').trim();
@@ -243,11 +236,7 @@ class TruyenKiraPlugin extends NekoriBasePlugin {
       .map(line => `<p>${encodeHtmlEntities(line)}</p>`)
       .join('\n');
 
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: `<div>\n${paragraphs}\n</div>`,
-    };
+    return `<div>\n${paragraphs}\n</div>`;
   }
 
   async searchNovels(

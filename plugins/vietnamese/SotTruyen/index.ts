@@ -1,17 +1,50 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { Buffer, encodeHtmlEntities } from '@nekori/utils';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
+
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response): Response {
+  if (response.ok) return response;
+  throw new Error(`SotTruyen returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
+
+function decodeBase64Utf8(encoded: string): string {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 type Story = {
   title: string;
@@ -36,12 +69,12 @@ type Chapter = {
 
 type ChapterPage = { data: Chapter[]; last_page: number };
 
-class SotTruyenPlugin extends NekoriPagePlugin {
+class SotTruyenPlugin implements Plugin.PagePlugin {
   id = 'sottruyen.com';
   name = 'Sọt Truyện';
   icon = 'icon.png';
   site = 'https://sottruyen.com';
-  version = '1.1.1';
+  version = '1.1.2';
   filters = {
     genre: {
       label: 'Thể loại',
@@ -79,7 +112,7 @@ class SotTruyenPlugin extends NekoriPagePlugin {
       await fetchApi(url, { headers: { Accept: 'application/json' } }),
     );
     const text = await response.text();
-    assertNoChallenge(text, url, response.url);
+    assertNoChallenge(text);
     return JSON.parse(text) as T;
   }
 
@@ -120,7 +153,7 @@ class SotTruyenPlugin extends NekoriPagePlugin {
 
   private storySlug(path: string) {
     const slug = path.match(/^\/truyen\/([\w-]+)$/)?.[1];
-    if (!slug) throw createPluginError(PluginError.NovelNotFound);
+    if (!slug) throw new Error('Novel not found');
     return slug;
   }
 
@@ -158,7 +191,7 @@ class SotTruyenPlugin extends NekoriPagePlugin {
       !Number.isSafeInteger(page.last_page) ||
       page.last_page < 1
     )
-      throw createPluginError(PluginError.InvalidResponse);
+      throw new Error('Invalid novel response');
     const rating = Number(data.rating_avg);
     return {
       path,
@@ -187,25 +220,23 @@ class SotTruyenPlugin extends NekoriPagePlugin {
     return { chapters: this.readChapters(path, data) };
   }
 
-  override resolveUrl(path: string) {
+  resolveUrl(path: string) {
     return this.site + path.split('#', 1)[0];
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const slug = path.match(/#([\w-]+)$/)?.[1];
-    if (!slug) throw createPluginError(PluginError.ChapterNotFound);
+    if (!slug) throw new Error('Chapter not found');
     const { data } = await this.api<{ data: Chapter }>(`/chapters/${slug}`);
     if (!data?.content)
-      throw createPluginError(
-        data?.is_premium ? PluginError.AuthRequired : PluginError.EmptyContent,
+      throw new Error(
+        data?.is_premium
+          ? 'Chapter requires login or unlock'
+          : 'Chapter content is empty',
       );
-    const text = Buffer.from(data.content, 'base64').toString('utf8').trim();
-    if (!text) throw createPluginError(PluginError.EmptyContent);
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: `<div style="white-space:pre-wrap">${encodeHtmlEntities(text)}</div>`,
-    };
+    const text = decodeBase64Utf8(data.content).trim();
+    if (!text) throw new Error('Chapter content is empty');
+    return `<div style="white-space:pre-wrap">${escapeHtml(text)}</div>`;
   }
 }
 

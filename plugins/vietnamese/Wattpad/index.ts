@@ -2,8 +2,6 @@ import { fetchApi, fetchText } from '@libs/fetch';
 import type { Filters } from '@libs/filterInputs';
 import { FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -52,6 +50,8 @@ const WATTPAD_GENRES = [
 
 const WATTPAD_LANGUAGES = [
   { label: 'Tiếng Việt', value: '19' },
+  { label: 'English', value: '1' },
+  { label: 'Español', value: '5' },
   { label: 'Tất cả ngôn ngữ', value: '' },
 ];
 
@@ -200,14 +200,12 @@ function parseBrowseStories(html: string): WattpadStory[] {
   return [...stories.values()];
 }
 
-class WattpadPlugin extends NekoriBasePlugin {
+class WattpadPlugin implements Plugin.PluginBase {
   id = 'wattpad';
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.4';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.MIXED;
+  version = '1.0.5';
 
   filters = {
     language: {
@@ -330,7 +328,7 @@ class WattpadPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const chapterId = getId(chapterPath);
     const response = await fetchApi(
       `${SITE}/apiv2/storytext?id=${encodeURIComponent(chapterId)}`,
@@ -340,7 +338,7 @@ class WattpadPlugin extends NekoriBasePlugin {
         `Wattpad chapter request failed: HTTP ${response.status}`,
       );
     }
-    return { state: 'ready', type: 'novel', html: await response.text() };
+    return response.text();
   }
 
   async searchNovels(

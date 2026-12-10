@@ -1,0 +1,296 @@
+import { fetchApi, fetchText } from '@libs/fetch';
+import type { Filters } from '@libs/filterInputs';
+import { FilterTypes } from '@libs/filterInputs';
+import { NovelStatus } from '@libs/novelStatus';
+import { load as loadCheerio } from 'cheerio';
+
+import { Plugin } from '@/types/plugin';
+
+const SITE = 'https://www.wattpad.com';
+const PAGE_SIZE = 20;
+const ENGLISH_LANGUAGE_ID = '1';
+
+const WATTPAD_GENRES = [
+  { label: 'All', value: '' },
+  { label: 'Romance', value: 'romance' },
+  { label: 'Fanfiction', value: 'fanfiction' },
+  { label: 'LGBTQ+', value: 'lgbt' },
+  { label: 'Werewolf', value: 'werewolf' },
+  { label: 'New Adult', value: 'newadult' },
+  { label: 'Fantasy', value: 'fantasy' },
+  { label: 'Short Story', value: 'shortstory' },
+  { label: 'Teen Fiction', value: 'teenfiction' },
+  { label: 'Historical Fiction', value: 'historicalfiction' },
+  { label: 'Paranormal', value: 'paranormal' },
+  { label: 'Humor', value: 'humor' },
+  { label: 'Horror', value: 'horror' },
+  { label: 'Contemporary Lit', value: 'contemporarylit' },
+  { label: 'Diverse Lit', value: 'diverselit' },
+  { label: 'Mystery', value: 'mystery' },
+  { label: 'Thriller', value: 'thriller' },
+  { label: 'Science Fiction', value: 'sciencefiction' },
+  { label: 'Adventure', value: 'adventure' },
+  { label: 'Non-Fiction', value: 'nonfiction' },
+  { label: 'Poetry', value: 'poetry' },
+];
+
+const WATTPAD_LANGUAGES = [
+  { label: 'English', value: '1' },
+  { label: 'Español', value: '5' },
+  { label: 'Tiếng Việt', value: '19' },
+  { label: 'All Languages', value: '' },
+];
+
+type WattpadPart = {
+  id: string | number;
+  title?: string;
+  createDate?: string;
+  draft?: boolean;
+};
+
+type WattpadStory = {
+  id: string | number;
+  title?: string;
+  cover?: string;
+  description?: string;
+  tags?: string[];
+  completed?: boolean;
+  language?: { id?: number | string; name?: string };
+  user?: { name?: string };
+  parts?: WattpadPart[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isWattpadStory(value: unknown): value is WattpadStory {
+  if (!isRecord(value)) return false;
+  const id = value.id;
+  return (
+    (typeof id === 'string' || typeof id === 'number') &&
+    String(id).length > 0 &&
+    (value.title === undefined || typeof value.title === 'string') &&
+    (value.description === undefined ||
+      typeof value.description === 'string') &&
+    (value.tags === undefined || Array.isArray(value.tags)) &&
+    (value.parts === undefined || Array.isArray(value.parts))
+  );
+}
+
+function isWattpadPart(value: unknown): value is WattpadPart {
+  if (!isRecord(value)) return false;
+  const id = value.id;
+  return (
+    (typeof id === 'string' || typeof id === 'number') &&
+    String(id).length > 0 &&
+    (value.title === undefined || typeof value.title === 'string') &&
+    (value.createDate === undefined || typeof value.createDate === 'string') &&
+    (value.draft === undefined || typeof value.draft === 'boolean')
+  );
+}
+
+function getId(path: string): string {
+  const value = path.trim();
+  try {
+    const url = new URL(value, SITE);
+    const queryId = url.searchParams.get('id');
+    if (queryId) return queryId;
+
+    const storyId = url.pathname.match(/\/story\/(\d+)/)?.[1];
+    if (storyId) return storyId;
+
+    const pathId = url.pathname
+      .split('/')
+      .reverse()
+      .find(segment => /^\d+(?:-|$)/.test(segment))
+      ?.match(/^\d+/)?.[0];
+    if (pathId) return pathId;
+  } catch {
+    // Fall back to raw path matching when path is not URL-shaped.
+  }
+  return value.match(/^\d+/)?.[0] ?? value;
+}
+
+function parseBrowseStories(html: string): WattpadStory[] {
+  const $ = loadCheerio(html);
+  const stories = new Map<string, WattpadStory>();
+
+  $('a[href*="/story/"]').each((_, element) => {
+    const href = $(element).attr('href');
+    const storyId = href?.match(/\/story\/(\d+)/)?.[1];
+    if (!storyId) return;
+
+    const title = $(element).text().replace(/\s+/g, ' ').trim();
+    const image = $(element).find('img').first();
+    const cover =
+      image.attr('src') ||
+      image.attr('data-src') ||
+      image.attr('data-original');
+    const current = stories.get(storyId);
+
+    if (!current && !title && !cover) return;
+    stories.set(storyId, {
+      id: storyId,
+      title: title || current?.title,
+      cover: cover || current?.cover,
+    });
+  });
+
+  return [...stories.values()];
+}
+
+class WattpadEnglishPlugin implements Plugin.PluginBase {
+  id = 'wattpad.en';
+  name = 'Wattpad';
+  icon = 'icon.png';
+  site = SITE;
+  version = '1.0.0';
+
+  filters = {
+    language: {
+      label: 'Language',
+      type: FilterTypes.Picker,
+      value: ENGLISH_LANGUAGE_ID,
+      options: WATTPAD_LANGUAGES,
+    },
+    genre: {
+      label: 'Genre',
+      type: FilterTypes.Picker,
+      value: '',
+      options: WATTPAD_GENRES,
+    },
+  } satisfies Filters;
+
+  private async fetchJson(url: string): Promise<unknown> {
+    const response = await fetchApi(url);
+    if (!response.ok) {
+      throw new Error(`Wattpad request failed: HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  private mapStories(stories: WattpadStory[]): Plugin.NovelItem[] {
+    return stories.flatMap(story => {
+      if (!story.title || story.id == null) return [];
+      return [
+        {
+          name: story.title,
+          path: String(story.id),
+          cover: story.cover || undefined,
+        },
+      ];
+    });
+  }
+
+  async popularNovels(
+    pageNo: number,
+    options: Plugin.PopularNovelsOptions<typeof this.filters>,
+  ): Promise<Plugin.NovelItem[]> {
+    const genre = options?.filters?.genre?.value as string | undefined;
+    const language =
+      (options?.filters?.language?.value as string | undefined) ??
+      ENGLISH_LANGUAGE_ID;
+
+    if (genre) {
+      const url = new URL(`/stories/${encodeURIComponent(genre)}`, SITE);
+      if (pageNo > 1) url.searchParams.set('page', String(pageNo));
+      const html = await fetchText(url.toString());
+      return this.mapStories(parseBrowseStories(html));
+    }
+
+    const offset = Math.max(pageNo - 1, 0) * PAGE_SIZE;
+    const params = new URLSearchParams({
+      offset: String(offset),
+      limit: String(PAGE_SIZE),
+    });
+    if (language) params.set('language', language);
+
+    const response = await this.fetchJson(
+      `${SITE}/api/v3/stories?${params.toString()}`,
+    );
+    const stories =
+      isRecord(response) && Array.isArray(response.stories)
+        ? response.stories.filter(isWattpadStory)
+        : [];
+    return this.mapStories(stories);
+  }
+
+  async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
+    const storyId = getId(novelPath);
+    const response = await this.fetchJson(
+      `${SITE}/api/v3/stories/${encodeURIComponent(storyId)}`,
+    );
+    if (!isWattpadStory(response)) {
+      throw new Error('Invalid Wattpad story response');
+    }
+
+    const parts = Array.isArray(response.parts)
+      ? response.parts.filter(isWattpadPart)
+      : [];
+    const chapters = parts
+      .filter(part => part.draft !== true && Boolean(part.title))
+      .map((part, index) => ({
+        name: part.title as string,
+        path: String(part.id),
+        chapterNumber: index + 1,
+        ...(part.createDate ? { releaseTime: part.createDate } : {}),
+      }));
+
+    return {
+      name: response.title ?? storyId,
+      path: String(response.id),
+      cover: response.cover || undefined,
+      author: response.user?.name,
+      summary: response.description,
+      genres: Array.isArray(response.tags)
+        ? response.tags.join(', ')
+        : undefined,
+      status: response.completed ? NovelStatus.Completed : NovelStatus.Ongoing,
+      chapters,
+    };
+  }
+
+  async parseChapter(chapterPath: string): Promise<string> {
+    const chapterId = getId(chapterPath);
+    const response = await fetchApi(
+      `${SITE}/apiv2/storytext?id=${encodeURIComponent(chapterId)}`,
+    );
+    if (!response.ok) {
+      throw new Error(
+        `Wattpad chapter request failed: HTTP ${response.status}`,
+      );
+    }
+    return response.text();
+  }
+
+  async searchNovels(
+    searchTerm: string,
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const query = searchTerm.trim();
+    if (!query) return [];
+    const offset = Math.max(pageNo - 1, 0) * PAGE_SIZE;
+    const params = new URLSearchParams({
+      query,
+      language: ENGLISH_LANGUAGE_ID,
+      limit: String(PAGE_SIZE),
+      offset: String(offset),
+    });
+    const response = await this.fetchJson(
+      `${SITE}/v4/search/stories?${params.toString()}`,
+    );
+    const stories =
+      isRecord(response) && Array.isArray(response.stories)
+        ? response.stories.filter(isWattpadStory)
+        : [];
+    return this.mapStories(stories);
+  }
+
+  resolveUrl(path: string, isNovel?: boolean): string {
+    const id = getId(path);
+    return isNovel ? `${SITE}/story/${id}` : `${SITE}/${id}`;
+  }
+}
+
+export default new WattpadEnglishPlugin();

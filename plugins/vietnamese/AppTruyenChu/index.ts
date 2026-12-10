@@ -1,25 +1,41 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriBasePlugin } from '@nekori/plugin';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
 
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response): Response {
+  if (response.ok) return response;
+  throw new Error(`AppTruyenChu returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
+
 type ChapterOption = { slugId?: unknown; label?: unknown };
 
-class AppTruyenChuPlugin extends NekoriBasePlugin {
+class AppTruyenChuPlugin implements Plugin.PluginBase {
   id = 'apptruyenchu.app';
   name = 'App Truyện Chữ';
   icon = 'icon.png';
   site = 'https://apptruyenchu.app';
-  version = '1.1.0';
+  version = '1.1.1';
   filters = {
     genre: {
       label: 'Thể loại',
@@ -56,7 +72,7 @@ class AppTruyenChuPlugin extends NekoriBasePlugin {
   private async loadPage(url: string) {
     const response = checkResponse(await fetchApi(url));
     const html = await response.text();
-    assertNoChallenge(html, url, response.url);
+    assertNoChallenge(html);
     return { $: load(html), html };
   }
 
@@ -134,7 +150,7 @@ class AppTruyenChuPlugin extends NekoriBasePlugin {
       }),
     );
     const action = actions.find(Boolean);
-    if (!action) throw createPluginError(PluginError.InvalidResponse);
+    if (!action) throw new Error('Could not find fetchChaptersOfBook action');
     return action;
   }
 
@@ -164,10 +180,10 @@ class AppTruyenChuPlugin extends NekoriBasePlugin {
       try {
         options = JSON.parse(row?.slice(2) || 'null');
       } catch {
-        throw createPluginError(PluginError.InvalidResponse);
+        throw new Error('Invalid chapter list JSON response');
       }
       if (!Array.isArray(options))
-        throw createPluginError(PluginError.InvalidResponse);
+        throw new Error('Invalid chapter list response');
       const chapters = new Map<string, Plugin.ChapterItem>();
       for (const option of options as (ChapterOption | null)[]) {
         if (
@@ -200,7 +216,7 @@ class AppTruyenChuPlugin extends NekoriBasePlugin {
     const bookId = html.match(
       /\\?"bookId\\?"\s*:\s*\\?"([a-f0-9]{24})\\?"/,
     )?.[1];
-    if (!name || !bookId) throw createPluginError(PluginError.InvalidResponse);
+    if (!name || !bookId) throw new Error('Invalid novel page response');
     const statusText = title.siblings('p').last().text().trim().toLowerCase();
     const genres = new Set(
       $('main a[href^="/truyen?cate="]')
@@ -225,24 +241,24 @@ class AppTruyenChuPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const { $ } = await this.loadPage(this.resolveUrl(path));
     const content = $('main article div.reader-text').first();
     content.find('script, style, iframe, button, form').remove();
     const html = content.html()?.trim();
     if (!html || !content.text().trim()) {
       const article = $('main article').text();
-      throw createPluginError(
+      throw new Error(
         /chương.*(kho[áả]|đăng nhập)|mở kho[áả]/i.test(article)
-          ? PluginError.AuthRequired
-          : PluginError.EmptyContent,
+          ? 'Chapter requires login or unlock'
+          : 'Chapter content is empty',
       );
     }
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: `<div style="white-space:pre-wrap">${html}</div>`,
-    };
+    return `<div style="white-space:pre-wrap">${html}</div>`;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
 }
 

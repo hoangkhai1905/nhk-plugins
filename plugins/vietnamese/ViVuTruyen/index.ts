@@ -1,27 +1,41 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { ContentWarning } from '@nekori/pluginMetadata';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
 
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response, search = false): Response {
+  if (response.ok || (search && response.status === 404)) return response;
+  throw new Error(`ViVuTruyen returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
+
 type ChapterPaging = { basePath?: string; totalPages: number };
 
-class ViVuTruyenPlugin extends NekoriPagePlugin {
+class ViVuTruyenPlugin implements Plugin.PagePlugin {
   id = 'vivutruyen.com';
   name = 'ViVu Truyện';
   icon = 'icon.png';
   site = 'https://vivutruyen.com';
-  version = '1.1.0';
-  contentWarning = ContentWarning.MIXED;
+  version = '1.1.1';
   filters = {
     genre: {
       label: 'Thể loại',
@@ -58,11 +72,11 @@ class ViVuTruyenPlugin extends NekoriPagePlugin {
             }
           : undefined,
       ),
-      { search: listing },
+      listing,
     );
     if (response.status === 404) return '';
     const html = await response.text();
-    assertNoChallenge(html, url, response.url);
+    assertNoChallenge(html);
     return html;
   }
 
@@ -116,10 +130,9 @@ class ViVuTruyenPlugin extends NekoriPagePlugin {
     try {
       fragment = (JSON.parse(body) as { data?: unknown } | null)?.data;
     } catch {
-      throw createPluginError(PluginError.InvalidResponse);
+      throw new Error('Invalid JSON response');
     }
-    if (typeof fragment !== 'string')
-      throw createPluginError(PluginError.InvalidResponse);
+    if (typeof fragment !== 'string') throw new Error('Invalid JSON response');
     return this.cards(load(fragment), '.itemupdate');
   }
 
@@ -198,7 +211,7 @@ class ViVuTruyenPlugin extends NekoriPagePlugin {
       this.resolveUrl(path),
     );
     const chapters = this.chapters($, path);
-    if (!chapters.length) throw createPluginError(PluginError.InvalidResponse);
+    if (!chapters.length) throw new Error('Invalid chapter page response');
     return chapters;
   }
 
@@ -208,7 +221,7 @@ class ViVuTruyenPlugin extends NekoriPagePlugin {
     const $ = await this.read(path);
     const name = $('.book-info-text h1, h1').first().text().trim();
     if (!name || !$('.book-info-text').length)
-      throw createPluginError(PluginError.NovelNotFound);
+      throw new Error('Novel not found');
     const cover = $('.book-info-pic img').first().attr('src');
     const state = $('.label-status').first().text();
     const paging = this.chapterPaging($, path);
@@ -248,14 +261,18 @@ class ViVuTruyenPlugin extends NekoriPagePlugin {
     };
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const $ = await this.read(path);
     const content = $('.truyen').first();
     content.find('script, style, iframe, form, ins').remove();
     const html = content.html()?.trim();
     if (!html || !content.text().trim())
-      throw createPluginError(PluginError.EmptyContent);
-    return { state: 'ready', type: 'novel', html };
+      throw new Error('Chapter content is empty');
+    return html;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
 }
 

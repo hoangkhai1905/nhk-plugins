@@ -1,6 +1,5 @@
 import { fetchText } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
 import { type Cheerio, type CheerioAPI, load } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -152,12 +151,12 @@ function parseChapters($: CheerioAPI): Plugin.ChapterItem[] {
   return chapters;
 }
 
-class MoetruyenNovelPlugin extends NekoriBasePlugin {
+class MoetruyenNovelPlugin implements Plugin.PluginBase {
   id = 'moetruyen.novel';
   name = 'Moetruyen Novel';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.5';
+  version = '1.0.6';
   filters = filters;
 
   async popularNovels(
@@ -248,7 +247,7 @@ class MoetruyenNovelPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const chapterHtml = await fetchText(`${this.site}${chapterPath}`);
     const $ = load(chapterHtml);
     const configNode = $('#novel-reader-config');
@@ -262,13 +261,7 @@ class MoetruyenNovelPlugin extends NekoriBasePlugin {
           .text()
           .trim();
         if (title && description) {
-          return {
-            state: 'checkpoint',
-            type: 'novel',
-            noCache: true,
-            noPrefetch: true,
-            html: `<h2>${title}</h2>\n<p>${description}</p>`,
-          };
+          throw new Error(`${title}: ${description}`);
         }
       }
       throw new Error('Không tìm thấy nội dung chương.');
@@ -361,11 +354,11 @@ class MoetruyenNovelPlugin extends NekoriBasePlugin {
       }
     }
 
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: (await Promise.all(html)).join('\n'),
-    };
+    return (await Promise.all(html)).join('\n');
+  }
+
+  resolveUrl(path: string): string {
+    return `${this.site}${path}`;
   }
 }
 

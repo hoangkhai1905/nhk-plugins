@@ -1,8 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as parseHTML } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -20,14 +18,12 @@ const LISTS = [
 ];
 const CHAPTERS_PER_PAGE = 100;
 
-class MeTruyenHotVN extends NekoriPagePlugin {
+class MeTruyenHotVN implements Plugin.PagePlugin {
   id = 'metruyenhotvn';
   name = 'Mê Truyện Hot VN';
   icon = 'icon.png';
   site = 'https://metruyenhot.fit';
-  version = '1.0.0';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.SAFE;
+  version = '1.0.1';
 
   filters = {
     list: {
@@ -222,7 +218,7 @@ class MeTruyenHotVN extends NekoriPagePlugin {
     return { chapters: this.chapters(path, pageNo, total) };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const html = await this.getHtml(this.absolute(chapterPath));
     const $ = parseHTML(html);
     const chapter = $('.chapter-c').first();
@@ -238,22 +234,11 @@ class MeTruyenHotVN extends NekoriPagePlugin {
     });
     const content = paragraphs.join('\n');
     if (!content) {
-      return {
-        state: 'checkpoint',
-        type: 'novel',
-        html: '<p>Không tìm thấy nội dung chương. Hãy mở trang trong WebView rồi thử lại.</p>',
-        checkpointMessage: 'Không tìm thấy nội dung chương',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('Không tìm thấy nội dung chương');
     }
 
     const title = $('.rv-chapt-title h2').first().text().trim();
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: (title ? `<h1>${title}</h1>` : '') + content,
-    };
+    return (title ? `<h1>${title}</h1>` : '') + content;
   }
 
   async searchNovels(

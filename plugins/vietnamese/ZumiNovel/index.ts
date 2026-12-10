@@ -2,10 +2,28 @@ import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
 import { storage } from '@libs/storage';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { decodeHtmlEntities } from '@nekori/utils';
 
 import { Plugin } from '@/types/plugin';
+
+const HTML_ENTITY_DECODE: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(
+    /&(amp|lt|gt|quot|apos|nbsp|#(\d+)|#x([0-9a-f]+));/gi,
+    (match, name: string, dec?: string, hex?: string) => {
+      if (dec) return String.fromCodePoint(Number(dec));
+      if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
+      return HTML_ENTITY_DECODE[name.toLowerCase()] ?? match;
+    },
+  );
+}
 
 const SITE = 'https://zuminovel.com';
 
@@ -123,12 +141,12 @@ function compareZumiVolumes(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-class ZumiNovelPlugin extends NekoriBasePlugin {
+class ZumiNovelPlugin implements Plugin.PluginBase {
   id = 'zuminovel';
   name = 'ZumiNovel';
   icon = 'icon.png';
   site = SITE;
-  version = '1.1.1';
+  version = '1.1.2';
 
   pluginSettings: Plugin.PluginSettings = {
     showRaw: {
@@ -368,7 +386,7 @@ class ZumiNovelPlugin extends NekoriBasePlugin {
     return novel;
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const cleanPath = chapterPath
       .replace(/^https?:\/\/[^/]+/, '')
       .split('?')[0]
@@ -382,10 +400,10 @@ class ZumiNovelPlugin extends NekoriBasePlugin {
       lastSeg.match(/-([a-f0-9]{24})$/i) || lastSeg.match(/^([a-f0-9]{24})$/i);
     const chapterId = idMatch ? idMatch[1] : '';
 
-    if (!slug || !chapterId) return { state: 'ready', type: 'novel', html: '' };
+    if (!slug || !chapterId) return '';
 
     const novelId = await this.getNovelId(slug);
-    if (!novelId) return { state: 'ready', type: 'novel', html: '' };
+    if (!novelId) return '';
 
     const apiUrl =
       `${this.site}/api/novels/${encodeURIComponent(novelId)}` +
@@ -424,18 +442,9 @@ class ZumiNovelPlugin extends NekoriBasePlugin {
     }
 
     content = content.trim();
-    if (!content)
-      return {
-        state: 'ready',
-        type: 'novel',
-        html: title ? `<h2>${title}</h2>` : '',
-      };
+    if (!content) return title ? `<h2>${title}</h2>` : '';
 
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: `<h2>${title}</h2>\n${content}`,
-    };
+    return `<h2>${title}</h2>\n${content}`;
   }
 
   resolveUrl(path: string, isNovel?: boolean): string {

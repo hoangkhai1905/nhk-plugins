@@ -1,6 +1,4 @@
 import { isUrlAbsolute } from '@libs/isAbsoluteUrl';
-import { bytesToUtf8 } from '@libs/utils';
-import { Buffer } from '@nekori/utils';
 
 /** Convert an absolute or relative site URL into a normalized path + query string. */
 export function urlToPath(rawUrl: string): string {
@@ -31,6 +29,29 @@ export function resolveAssetUrl(
   }
 }
 
+/** Escape HTML special characters for safe embedding inside HTML elements/attributes. */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function decodeBase64Bytes(encoded: string): Uint8Array {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function bytesToUtf8Text(bytes: Uint8Array): string {
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
 /** Parse a comma-separated or JSON array payload of protected chapter chunks. */
 export function parseProtectedChunks(raw: string): string[] {
   if (!raw) return [];
@@ -46,15 +67,15 @@ export function parseProtectedChunks(raw: string): string[] {
 }
 
 function decodeXorChunk(encoded: string, key: string): string {
-  const input = Buffer.from(encoded, 'base64');
+  const input = decodeBase64Bytes(encoded);
   if (!key) {
-    return bytesToUtf8(input);
+    return bytesToUtf8Text(input);
   }
   const output = new Uint8Array(input.length);
   for (let i = 0; i < input.length; i++) {
     output[i] = input[i] ^ key.charCodeAt(i % key.length);
   }
-  return bytesToUtf8(output);
+  return bytesToUtf8Text(output);
 }
 
 /** Decode `#chapter-c-protected` chunks according to `data-s` and `data-k`. */
@@ -78,12 +99,11 @@ export function decodeProtectedContent(
     if (mode === 'xor_shuffle') {
       html += decodeXorChunk(payload, key);
     } else if (mode === 'base64_reverse') {
-      html += Buffer.from(
-        payload.split('').reverse().join(''),
-        'base64',
-      ).toString('utf-8');
+      html += bytesToUtf8Text(
+        decodeBase64Bytes(payload.split('').reverse().join('')),
+      );
     } else {
-      html += Buffer.from(payload, 'base64').toString('utf-8');
+      html += bytesToUtf8Text(decodeBase64Bytes(payload));
     }
   }
 

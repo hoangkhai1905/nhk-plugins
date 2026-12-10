@@ -1,9 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
-import { getUserAgent } from '@nekori/utils';
 import { CheerioAPI, load as parseHTML } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -20,19 +17,17 @@ const BLOCK_MESSAGE =
 const LOGIN_MESSAGE =
   'Chương này yêu cầu đăng nhập. Mở WebView của plugin, đăng nhập (miễn phí qua Google), rồi tải lại chương.';
 
-// Server 403s empty / okhttp User-Agents (Cloudflare worker "Forbidden").
-// Browser-like UAs (desktop or mobile) pass; use the host-configured one.
-const userAgent = () => getUserAgent();
+const userAgent = () =>
+  typeof navigator !== 'undefined' && navigator.userAgent
+    ? navigator.userAgent
+    : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36';
 
-class NubeeTruyenPlugin extends NekoriBasePlugin {
+class NubeeTruyenPlugin implements Plugin.PluginBase {
   id = 'nubeetruyen';
   name = 'Nubee Truyện';
   icon = 'icon.png';
   site = 'https://nubeetruyen.com';
-  version = '1.0.0';
-
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.MIXED;
+  version = '1.0.1';
 
   // Cover images live on the same host — UA override applies there too.
   get imageRequestInit(): Plugin.ImageRequestInit {
@@ -191,22 +186,11 @@ class NubeeTruyenPlugin extends NekoriBasePlugin {
     return novel;
   }
 
-  private checkpointContent(message: string): Plugin.ChapterContent {
-    return {
-      state: 'checkpoint',
-      type: 'novel',
-      html: `<p>${message}</p>`,
-      checkpointMessage: message,
-      noCache: true,
-      noPrefetch: true,
-    };
-  }
-
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const res = await fetchApi(this.site + chapterPath, {
       headers: this.requestHeaders,
     });
-    if (res.status === 403) return this.checkpointContent(BLOCK_MESSAGE);
+    if (res.status === 403) throw new Error(BLOCK_MESSAGE);
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} khi tải ${chapterPath}`);
     }
@@ -214,13 +198,13 @@ class NubeeTruyenPlugin extends NekoriBasePlugin {
     const $ = parseHTML(html);
 
     if ($('title').text().includes('Mạng bị chặn')) {
-      return this.checkpointContent(BLOCK_MESSAGE);
+      throw new Error(BLOCK_MESSAGE);
     }
 
     // From chapter 4 onward the site shows a login wall
     // ("Đăng nhập để đọc tiếp") with only a short excerpt for guests.
     if ($('.doc-chu').length === 0 && $('.can-dang-nhap').length) {
-      return this.checkpointContent(LOGIN_MESSAGE);
+      throw new Error(LOGIN_MESSAGE);
     }
 
     const parts: string[] = [];
@@ -233,7 +217,7 @@ class NubeeTruyenPlugin extends NekoriBasePlugin {
       throw new Error('Không đọc được nội dung chương: ' + chapterPath);
     }
 
-    return { state: 'ready', type: 'novel', html: parts.join('') };
+    return parts.join('');
   }
 
   async searchNovels(

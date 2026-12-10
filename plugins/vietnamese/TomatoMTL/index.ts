@@ -3,12 +3,20 @@ import { Filters, FilterTypes } from '@libs/filterInputs';
 import { isUrlAbsolute } from '@libs/isAbsoluteUrl';
 import { NovelStatus } from '@libs/novelStatus';
 import { storage } from '@libs/storage';
-import { cbc } from '@nekori/aes';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { Buffer, encodeHtmlEntities } from '@nekori/utils';
 import { load as parseHTML } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
+
+import { aesCbcDecrypt } from './crypto';
+
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 const SITE = 'https://tomatomtl.com';
 const CHAPTERS_PER_VOLUME = 50;
@@ -47,12 +55,12 @@ type EncryptedPayload = {
   enc: string;
 };
 
-class TomatoMTLPlugin extends NekoriBasePlugin {
+class TomatoMTLPlugin implements Plugin.PluginBase {
   id = 'tomatomtl';
   name = 'TomatoMTL';
   icon = 'icon.png';
   site = SITE;
-  version = '1.1.1';
+  version = '1.1.2';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -172,7 +180,7 @@ class TomatoMTLPlugin extends NekoriBasePlugin {
     const keyBytes = base64ToBytes(unlockCode).subarray(0, 16);
     const ivBytes = base64ToBytes(payload.iv);
     const encBytes = base64ToBytes(payload.enc);
-    const decrypted = cbc(keyBytes, ivBytes).decrypt(encBytes);
+    const decrypted = aesCbcDecrypt(encBytes, keyBytes, ivBytes);
     return new TextDecoder('utf-8').decode(decrypted);
   }
 
@@ -527,7 +535,7 @@ class TomatoMTLPlugin extends NekoriBasePlugin {
   }
 
   // ─── Plugin API: chapter content ───────────────────────────
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const url = `${SITE}${chapterPath.startsWith('/') ? '' : '/'}${chapterPath}`;
     let { html } = await this.fetchHtml(url);
 
@@ -582,7 +590,7 @@ class TomatoMTLPlugin extends NekoriBasePlugin {
       out.push(`<p>${encodeHtmlEntities(line)}</p>`);
     }
 
-    return { state: 'ready', type: 'novel', html: out.join('\n') };
+    return out.join('\n');
   }
 
   private detectLoginRequired(html: string): boolean {
@@ -656,7 +664,10 @@ function extractBookId(path: string): string {
 function base64ToBytes(b64: string): Uint8Array {
   let s = (b64 || '').replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '');
   while (s.length % 4) s += '=';
-  return new Uint8Array(Buffer.from(s, 'base64'));
+  const binary = atob(s);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 export default new TomatoMTLPlugin();

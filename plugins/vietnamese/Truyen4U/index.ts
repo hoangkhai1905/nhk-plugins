@@ -1,25 +1,39 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentWarning } from '@nekori/pluginMetadata';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
 
-class Truyen4UPlugin extends NekoriBasePlugin {
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response, search = false): Response {
+  if (response.ok || (search && response.status === 404)) return response;
+  throw new Error(`Truyen4U returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
+
+class Truyen4UPlugin implements Plugin.PluginBase {
   id = 'truyen4u.com';
   name = 'Truyen4U';
   icon = 'icon.png';
   site = 'https://truyen4u.com';
-  version = '1.1.2';
-  contentWarning = ContentWarning.MIXED;
+  version = '1.1.3';
   imageRequestInit = { headers: { Referer: 'https://truyen4u.com/' } };
   filters = {
     genre: {
@@ -44,10 +58,10 @@ class Truyen4UPlugin extends NekoriBasePlugin {
   } satisfies Filters;
 
   private async page(url: string, list = false) {
-    const response = checkResponse(await fetchApi(url), { search: list });
+    const response = checkResponse(await fetchApi(url), list);
     if (response.status === 404) return load('');
     const html = await response.text();
-    assertNoChallenge(html, url, response.url);
+    assertNoChallenge(html);
     return load(html);
   }
 
@@ -104,7 +118,7 @@ class Truyen4UPlugin extends NekoriBasePlugin {
   async parseNovel(path: string): Promise<Plugin.SourceNovel> {
     const $ = await this.page(this.resolveUrl(path));
     const name = $('h1.title').first().text().trim();
-    if (!name) throw createPluginError(PluginError.NovelNotFound);
+    if (!name) throw new Error('Novel not found');
     const cover = $('.center.thumb img, img[itemprop="image"]')
       .first()
       .attr('src');
@@ -147,14 +161,18 @@ class Truyen4UPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const $ = await this.page(this.resolveUrl(path));
     const content = $('.chapter-content, .chapter-body').first();
     content.find('script, style, form, iframe, ins, .chapter-end').remove();
     const html = content.html()?.trim();
     if (!html || (!content.text().trim() && !content.find('img').length))
-      throw createPluginError(PluginError.EmptyContent);
-    return { state: 'ready', type: 'novel', html };
+      throw new Error('Chapter content is empty');
+    return html;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
 }
 

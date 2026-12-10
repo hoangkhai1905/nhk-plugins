@@ -1,15 +1,31 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriBasePlugin } from '@nekori/plugin';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
+
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response): Response {
+  if (response.ok) return response;
+  throw new Error(`LMVN returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
 
 const searchKey = (text: string) =>
   text
@@ -20,12 +36,12 @@ const searchKey = (text: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-class LMVNPlugin extends NekoriBasePlugin {
+class LMVNPlugin implements Plugin.PluginBase {
   id = 'lmvn.com';
   name = 'LMVN';
   icon = 'icon.png';
   site = 'https://lmvn.com/truyen';
-  version = '1.1.0';
+  version = '1.1.1';
   filters = {
     category: {
       label: 'Danh mục',
@@ -47,7 +63,7 @@ class LMVNPlugin extends NekoriBasePlugin {
   private async readPage(url: string) {
     const response = checkResponse(await fetchApi(url));
     const html = await response.text();
-    assertNoChallenge(html, url, response.url);
+    assertNoChallenge(html);
     return load(html);
   }
 
@@ -144,8 +160,7 @@ class LMVNPlugin extends NekoriBasePlugin {
     const author = title.length > 1 ? title.pop()?.trim() : undefined;
     const name = title.join(' - ').trim();
     const content = $('#id8r63');
-    if (!name || !content.length)
-      throw createPluginError(PluginError.NovelNotFound);
+    if (!name || !content.length) throw new Error('Novel not found');
     const chapters = new Map<string, Plugin.ChapterItem>();
     const novelId = new URL(this.resolveUrl(path)).searchParams.get('id');
     $('.id8673 a[href*="ssid="]').each((_, el) => {
@@ -170,7 +185,7 @@ class LMVNPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const url = this.resolveUrl(path);
     const $ = await this.readPage(url);
     const content = $(
@@ -184,8 +199,12 @@ class LMVNPlugin extends NekoriBasePlugin {
     });
     const html = content.html()?.trim();
     if (!html || (!content.text().trim() && !content.find('img').length))
-      throw createPluginError(PluginError.EmptyContent);
-    return { state: 'ready', type: 'novel', html };
+      throw new Error('Chapter content is empty');
+    return html;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
 }
 

@@ -1,10 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
-import { assertNoChallenge, checkResponse } from '@libs/pluginError';
 import { storage } from '@libs/storage';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType } from '@nekori/pluginMetadata';
-import { encodeHtmlEntities } from '@nekori/utils';
 import { CheerioAPI, load } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -12,19 +8,48 @@ import { Plugin } from '@/types/plugin';
 import filters from './filters';
 import {
   decodeProtectedContent,
+  escapeHtml,
   parseDmyToIso,
   parseProtectedChunks,
   resolveAssetUrl,
   urlToPath,
 } from './utils';
 
-class DocLNPlugin extends NekoriBasePlugin {
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function assertPageAccessible(response: Response, html: string): void {
+  if (!response.ok) {
+    if (response.status === 403 || response.status === 503) {
+      throw new Error(
+        `DocLN đang yêu cầu xác thực (${response.status}). Hãy mở WebView rồi thử lại.`,
+      );
+    }
+    throw new Error(`Không thể tải trang DocLN (HTTP ${response.status}).`);
+  }
+
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error(
+      'DocLN đang bật kiểm tra Cloudflare. Hãy mở WebView để xác thực rồi thử lại.',
+    );
+  }
+}
+
+class DocLNPlugin implements Plugin.PluginBase {
   id = 'docln.sbs';
   name = 'DocLN';
   icon = 'icon.png';
   site = 'https://docln.sbs';
-  version = '1.0.0';
-  contentType = ContentType.NOVEL;
+  version = '1.0.1';
   filters = filters;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -60,9 +85,9 @@ class DocLNPlugin extends NekoriBasePlugin {
       ? pathOrUrl
       : `${this.site}${urlToPath(pathOrUrl)}`;
 
-    const response = checkResponse(await fetchApi(targetUrl));
+    const response = await fetchApi(targetUrl);
     const html = await response.text();
-    assertNoChallenge(html, targetUrl, response.url);
+    assertPageAccessible(response, html);
 
     const $ = load(html);
     const errorPage = $('.error-page');
@@ -313,7 +338,7 @@ class DocLNPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const $ = await this.loadDocument(chapterPath);
     const chapterContainer = $('div#chapter-content').first();
 
@@ -370,7 +395,7 @@ class DocLNPlugin extends NekoriBasePlugin {
         const id = $(el).attr('id');
         const noteText = $(el).find('.note-content').html()?.trim();
         if (!id || !noteText) return '';
-        return `<p id="${encodeHtmlEntities(id)}"><strong>[${encodeHtmlEntities(id)}]</strong> ${noteText}</p>`;
+        return `<p id="${escapeHtml(id)}"><strong>[${escapeHtml(id)}]</strong> ${noteText}</p>`;
       })
       .get()
       .filter(Boolean)
@@ -394,19 +419,15 @@ class DocLNPlugin extends NekoriBasePlugin {
       const volumeName = $('h2.title-item').first().text().trim();
       const chapterName = $('h4.title-item').first().text().trim();
       const headerParts = [
-        volumeName ? `<h2>${encodeHtmlEntities(volumeName)}</h2>` : '',
-        chapterName ? `<h4>${encodeHtmlEntities(chapterName)}</h4>` : '',
+        volumeName ? `<h2>${escapeHtml(volumeName)}</h2>` : '',
+        chapterName ? `<h4>${escapeHtml(chapterName)}</h4>` : '',
       ].filter(Boolean);
       if (headerParts.length) {
         output = `<div>${headerParts.join('')}</div>\n${output}`;
       }
     }
 
-    return {
-      html: output,
-      state: 'ready',
-      type: 'novel',
-    };
+    return output;
   }
 
   resolveUrl(path: string): string {

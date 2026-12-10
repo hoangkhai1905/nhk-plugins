@@ -1,21 +1,17 @@
 import { fetchText } from '@libs/fetch';
 import { Filters } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
 
-class KhotruyenchuPlugin extends NekoriPagePlugin {
+class KhotruyenchuPlugin implements Plugin.PagePlugin {
   id = 'khotruyenchu';
   name = 'Khotruyenchu';
   icon = 'icon.png';
   site = 'https://khotruyenchu.fun';
-  version = '1.0.1';
+  version = '1.0.2';
   filters: Filters | undefined = undefined;
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.SAFE;
 
   private chapterUrlRegex = /chuong-(\d+)-([^/]+)\/?/;
 
@@ -131,17 +127,10 @@ class KhotruyenchuPlugin extends NekoriPagePlugin {
     return { chapters };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const html = await fetchText(this.site + chapterPath);
     if (!html) {
-      return {
-        state: 'checkpoint',
-        type: 'novel',
-        html: '<div>Không thể tải nội dung chương. Vui lòng mở trang trong WebView để xác thực và tải lại.</div>',
-        checkpointMessage: 'Site yêu cầu xác thực qua WebView',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('Site yêu cầu xác thực qua WebView');
     }
 
     const $ = loadCheerio(html);
@@ -150,21 +139,10 @@ class KhotruyenchuPlugin extends NekoriPagePlugin {
     const content = $('.entry-content').html() || '';
 
     if (!content && !title) {
-      return {
-        state: 'checkpoint',
-        type: 'novel',
-        html: '<div>Không tìm thấy nội dung chương. Có thể trang bị chặn. Vui lòng mở trong WebView để xác thực và tải lại.</div>',
-        checkpointMessage: 'Không có nội dung chương, cần xác thực qua WebView',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('Không có nội dung chương, cần xác thực qua WebView');
     }
 
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: (title ? `<h1>${title}</h1>\n` : '') + content,
-    };
+    return (title ? `<h1>${title}</h1>\n` : '') + content;
   }
 
   async searchNovels(

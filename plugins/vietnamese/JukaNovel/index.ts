@@ -2,19 +2,35 @@ import { fetchText } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
 import { storage } from '@libs/storage';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { Buffer, encodeHtmlEntities } from '@nekori/utils';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
 
-class JukaNovelPlugin extends NekoriBasePlugin {
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function decodeBase64Utf8(encoded: string): string {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+class JukaNovelPlugin implements Plugin.PluginBase {
   id = 'jukanovel';
   name = 'JukaNovel';
   icon = 'icon.png';
   site = 'https://sangtacviet.online';
   // 'https://jukaza.site';
-  version = '1.1.1';
+  version = '1.1.2';
 
   pluginSettings: Plugin.PluginSettings = {
     preferRaw: {
@@ -97,7 +113,7 @@ class JukaNovelPlugin extends NekoriBasePlugin {
     novel.chapters = chapters;
     return novel;
   }
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const chapterIdMatch = chapterPath.match(/\/(\d+)/);
     if (!chapterIdMatch) {
       throw new Error('Không thể tìm thấy ID chương.');
@@ -137,7 +153,7 @@ class JukaNovelPlugin extends NekoriBasePlugin {
       };
       const chapterContent = this.decryptJukaNovel(readerData);
       if (!chapterContent) throw new Error('chapterContent = null');
-      return { state: 'ready', type: 'novel', html: chapterContent };
+      return chapterContent;
     } catch (e) {
       throw new Error('Lỗi xử lý dữ liệu chương: ' + (e as any).message);
     }
@@ -163,13 +179,13 @@ class JukaNovelPlugin extends NekoriBasePlugin {
     const contentCipher = (e: string) => {
       if (!e) return null;
       try {
-        const r = Buffer.from(e, 'base64');
+        const binary = atob(e);
         const i = n.length;
         let a = '';
-        for (let o = 0; o < r.length; o++) {
-          a += String.fromCharCode(r[o] ^ n.charCodeAt(o % i));
+        for (let o = 0; o < binary.length; o++) {
+          a += String.fromCharCode(binary.charCodeAt(o) ^ n.charCodeAt(o % i));
         }
-        return Buffer.from(a, 'base64').toString('utf-8');
+        return decodeBase64Utf8(a);
       } catch (error) {
         return null;
       }

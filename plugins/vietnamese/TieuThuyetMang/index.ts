@@ -1,12 +1,18 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { set } from '@nekori/cookie';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { encodeHtmlEntities } from '@nekori/utils';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
+
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 type TieuThuyetMangStory = {
   slug?: string;
@@ -18,12 +24,12 @@ type TieuThuyetMangSearchResponse = {
   stories?: TieuThuyetMangStory[];
 };
 
-class TieuThuyetMangPlugin extends NekoriBasePlugin {
+class TieuThuyetMangPlugin implements Plugin.PluginBase {
   id = 'tieuthuyetmang.com';
   name = 'Tiểu Thuyết Mạng';
   icon = 'icon.png';
   site = 'https://tieuthuyetmang.com';
-  version = '1.1.1';
+  version = '1.1.2';
 
   imageRequestInit: Plugin.ImageRequestInit = {
     headers: {
@@ -31,14 +37,11 @@ class TieuThuyetMangPlugin extends NekoriBasePlugin {
     },
   };
 
-  private beforeRequest() {
-    return set(this.site, {
-      name: 'site_access_gate',
-      value: '1',
-      path: '/',
-      httpOnly: true,
-      secure: true,
-    });
+  private requestHeaders(): Record<string, string> {
+    return {
+      Cookie: 'site_access_gate=1',
+      Referer: this.site,
+    };
   }
 
   private normalizeCoverUrl(rawUrl?: string): string | undefined {
@@ -237,8 +240,9 @@ class TieuThuyetMangPlugin extends NekoriBasePlugin {
     */
 
   async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
-    await this.beforeRequest();
-    const response = await fetchApi(new URL(novelPath, this.site).toString());
+    const response = await fetchApi(new URL(novelPath, this.site).toString(), {
+      headers: this.requestHeaders(),
+    });
     if (!response.ok) {
       throw new Error(
         `Failed to fetch novel page: ${response.status} ${response.statusText}`,
@@ -292,9 +296,13 @@ class TieuThuyetMangPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
-    await this.beforeRequest();
-    const response = await fetchApi(new URL(chapterPath, this.site).toString());
+  async parseChapter(chapterPath: string): Promise<string> {
+    const response = await fetchApi(
+      new URL(chapterPath, this.site).toString(),
+      {
+        headers: this.requestHeaders(),
+      },
+    );
     const html = await response.text();
     const $ = loadCheerio(html);
 
@@ -306,16 +314,12 @@ class TieuThuyetMangPlugin extends NekoriBasePlugin {
       );
     }
 
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: `<div>${chapterContent
-        .html()
-        ?.trim()
-        .split('\n')
-        .map(line => `<p>${encodeHtmlEntities(line)}</p>`)
-        .join('<br>')}<div>`,
-    };
+    return `<div>${chapterContent
+      .html()
+      ?.trim()
+      .split('\n')
+      .map(line => `<p>${encodeHtmlEntities(line)}</p>`)
+      .join('<br>')}</div>`;
   }
 
   async searchNovels(

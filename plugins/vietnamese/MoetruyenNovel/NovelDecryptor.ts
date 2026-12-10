@@ -1,11 +1,19 @@
 import { gcm } from '@libs/aes';
 import { fetchApi } from '@libs/fetch';
-import { Buffer } from '@nekori/utils';
 
 import { ChapterDocument, NovelAsset, NovelReaderConfig } from './interface';
 
 const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder('utf-8');
 const GOLDEN_RATIO_32 = 2654435769;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
 
 type Grant = {
   algorithm: string;
@@ -23,23 +31,20 @@ function normalizeStorageKey(storageKey: string): string {
   return storageKey.trim().replace(/^\/+/, '');
 }
 
-function decodeBase64Url(value: string) {
+function decodeBase64Url(value: string): Uint8Array {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
   const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
-  return Buffer.from(padded, 'base64');
-}
-
-function asBufferView(bytes: Uint8Array): Buffer {
-  return Buffer.from(
-    bytes.buffer as ArrayBuffer,
-    bytes.byteOffset,
-    bytes.byteLength,
-  );
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
 }
 
 function unwrapKey(grantValue: string, normalizedStorageKey: string) {
   const grant = JSON.parse(
-    decodeBase64Url(grantValue).toString('utf8'),
+    utf8Decoder.decode(decodeBase64Url(grantValue)),
   ) as Grant;
 
   const key = decodeBase64Url(grant.wrappedContentKey);
@@ -122,7 +127,7 @@ export async function openChapter(
     payload.subarray(17),
   );
 
-  return JSON.parse(asBufferView(plain).toString('utf8')) as ChapterDocument;
+  return JSON.parse(utf8Decoder.decode(plain)) as ChapterDocument;
 }
 
 export async function decryptImage(
@@ -168,6 +173,6 @@ export async function decryptImage(
     payload.subarray(25),
   );
 
-  const base64 = asBufferView(image).toString('base64');
+  const base64 = bytesToBase64(image);
   return base64;
 }

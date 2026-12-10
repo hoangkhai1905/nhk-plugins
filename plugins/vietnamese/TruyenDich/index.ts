@@ -1,16 +1,32 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriPagePlugin } from '@nekori/plugin';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
+
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response, search = false): Response {
+  if (response.ok || (search && response.status === 404)) return response;
+  throw new Error(`TruyenDich returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
 
 const chaptersPerPage = 50;
 
@@ -21,12 +37,12 @@ type Book = {
   image?: string;
 };
 
-class TruyenDichPlugin extends NekoriPagePlugin {
+class TruyenDichPlugin implements Plugin.PagePlugin {
   id = 'truyendich.space';
   name = 'Truyện Dịch AI';
   icon = 'icon.webp';
   site = 'https://truyendich.space';
-  version = '1.1.0';
+  version = '1.1.1';
   filters = {
     category: {
       label: 'Danh mục',
@@ -49,10 +65,10 @@ class TruyenDichPlugin extends NekoriPagePlugin {
 
   private async page(path: string, list = false) {
     const url = this.resolveUrl(path);
-    const response = checkResponse(await fetchApi(url), { search: list });
+    const response = checkResponse(await fetchApi(url), list);
     if (response.status === 404) return load('');
     const html = await response.text();
-    assertNoChallenge(html, url, response.url);
+    assertNoChallenge(html);
     return load(html);
   }
 
@@ -171,7 +187,7 @@ class TruyenDichPlugin extends NekoriPagePlugin {
   ): Promise<Plugin.SourceNovel & { totalPages: number }> {
     const $ = await this.page(path);
     const name = $('main h1').text().trim();
-    if (!name) throw createPluginError(PluginError.NovelNotFound);
+    if (!name) throw new Error('Novel not found');
     const book = this.book($);
     const cover =
       book?.image ||
@@ -209,14 +225,18 @@ class TruyenDichPlugin extends NekoriPagePlugin {
     return { chapters: this.chapters($, path) };
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const $ = await this.page(path);
     const content = $('#original-content-tab').first();
     content.find('script, style, form, iframe, ins').remove();
     const html = content.html()?.trim();
     if (!html || !content.text().trim())
-      throw createPluginError(PluginError.EmptyContent);
-    return { state: 'ready', type: 'novel', html };
+      throw new Error('Chapter content is empty');
+    return html;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
 }
 

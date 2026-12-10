@@ -1,8 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 
 import { Plugin } from '@/types/plugin';
 
@@ -50,15 +48,12 @@ type KhoListResponse = {
   meta?: { page: number; perPage: number; total: number; totalPages: number };
 };
 
-class KhoTruyenPlugin extends NekoriBasePlugin {
+class KhoTruyenPlugin implements Plugin.PluginBase {
   id = 'khotruyen';
   name = 'KhoTruyen';
   icon = 'icon.png';
   site = 'https://khotruyen.site';
-  version = '1.0.0';
-
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.MIXED;
+  version = '1.0.1';
 
   get imageRequestInit(): Plugin.ImageRequestInit {
     return {
@@ -162,7 +157,7 @@ class KhoTruyenPlugin extends NekoriBasePlugin {
     return novel;
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const [storySlug, chapterSlug] = chapterPath.split('@@');
     if (!storySlug || !chapterSlug) {
       throw new Error('Đường dẫn chương không hợp lệ');
@@ -177,7 +172,7 @@ class KhoTruyenPlugin extends NekoriBasePlugin {
     if (!html.trim()) {
       throw new Error('Không đọc được nội dung chương');
     }
-    return { state: 'ready', type: 'novel', html };
+    return html;
   }
 
   async searchNovels(

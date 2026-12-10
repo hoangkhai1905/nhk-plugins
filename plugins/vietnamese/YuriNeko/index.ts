@@ -1,13 +1,19 @@
 import { fetchApi, fetchText } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
-import { encodeHtmlEntities } from '@nekori/utils';
 
 import { Plugin } from '@/types/plugin';
 
 import filters from './filters';
 import { extractMangaId, extractSignedImageUrls, stripHtml } from './utils';
+
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 const SITE = 'https://yurinekoz.com';
 const CDN = SITE.replace('https://', 'https://cdn.');
@@ -83,14 +89,12 @@ function parseStatus(status?: string): string {
   }
 }
 
-class YuriNekoPlugin extends NekoriBasePlugin {
+class YuriNekoPlugin implements Plugin.PluginBase {
   id = 'yurineko.vn';
   name = 'YuriNeko';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.1';
-  contentType = ContentType.MIXED;
-  contentWarning = ContentWarning.MIXED;
+  version = '1.0.2';
 
   customCSS = 'style.css';
   customJS = 'custom.js';
@@ -269,7 +273,7 @@ class YuriNekoPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const at = chapterPath.lastIndexOf('@');
     const chapterId = chapterPath.slice(at + 1);
     const pagePath = chapterPath.slice(0, at);
@@ -282,25 +286,14 @@ class YuriNekoPlugin extends NekoriBasePlugin {
       const html = detail.content
         .replace(/(<img\b[^>]*\bsrc\s*=\s*["'])http:\/\//gi, '$1https://')
         .trim();
-      return {
-        html: `<div class="yurineko-novel">\n${html}\n</div>`,
-        state: 'ready',
-        type: 'novel',
-      };
+      return `<div class="yurineko-novel">\n${html}\n</div>`;
     }
 
     // IMAGES chapter — decrypt client-side via customJS
     const html = await fetchText(`${SITE}${pagePath}`);
     const urls = extractSignedImageUrls(html);
     if (!urls.length) {
-      return {
-        html: `<div id="yurineko-image-error"><p>Không tìm thấy ảnh. Mở trang trong WebView để xem.</p></div>`,
-        state: 'checkpoint',
-        type: 'image',
-        checkpointMessage: 'Không trích xuất được ảnh đã ký.',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('Không trích xuất được ảnh đã ký.');
     }
 
     const imgs = urls
@@ -309,11 +302,7 @@ class YuriNekoPlugin extends NekoriBasePlugin {
           `<figure><img data-yurineko-src="${encodeHtmlEntities(url)}" alt="" loading="lazy"/></figure>`,
       )
       .join('\n');
-    return {
-      html: `<div class="yurineko-pages">\n${imgs}\n</div>`,
-      state: 'ready',
-      type: 'image',
-    };
+    return `<div class="yurineko-pages">\n${imgs}\n</div>`;
   }
 
   resolveUrl(path: string): string {

@@ -1,18 +1,25 @@
 import { fetchApi, fetchText } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { Buffer } from '@nekori/utils';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
 
-class LNKuroPlugin extends NekoriBasePlugin {
+function decodeBase64Utf8(encoded: string): string {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+class LNKuroPlugin implements Plugin.PluginBase {
   id = 'lnkuro';
   name = 'LNKuro';
   icon = 'icon.png';
   site = 'https://lnkuro.top';
-  version = '1.1.1';
+  version = '1.1.2';
   filters = {
     genre: {
       label: 'Thể loại',
@@ -80,7 +87,7 @@ class LNKuroPlugin extends NekoriBasePlugin {
       text = text.replace(
         /<script\b([^>]*?)\bsrc=["']data:text\/javascript;base64,([^"']+)["']([^>]*)><\/script>/gi,
         (_, before, base64, after) => {
-          const js = Buffer.from(base64, 'base64').toString('utf8');
+          const js = decodeBase64Utf8(base64);
           return `<script${before}${after}>${js}</script>`;
         },
       );
@@ -286,7 +293,7 @@ class LNKuroPlugin extends NekoriBasePlugin {
     const [day, month, year] = ddmmyyyy.split('/');
     return `${year}-${month}-${day}`;
   }
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const response = await fetchText(`${this.site}${chapterPath}`);
     if (!response) throw new Error(`API error: ${this.site}${chapterPath}`);
     const $ = loadCheerio(response);
@@ -326,7 +333,11 @@ class LNKuroPlugin extends NekoriBasePlugin {
       throw new Error(
         'Chương không có nội dung, yêu cầu VIP / đăng nhập hoặc plugin bị lỗi.',
       );
-    return { state: 'ready', type: 'novel', html: chapterContent };
+    return chapterContent;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
   async searchNovels(
     searchTerm: string,

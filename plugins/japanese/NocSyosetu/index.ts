@@ -1,9 +1,6 @@
 import { fetchText } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { get, set } from '@nekori/cookie';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -12,27 +9,12 @@ import { Plugin } from '@/types/plugin';
 const UserAgent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
 
-class NocSyosetu extends NekoriPagePlugin {
+class NocSyosetu implements Plugin.PagePlugin {
   id = 'noc.syosetu';
   name = 'NocSyosetu';
   icon = 'icon.png';
   site = 'https://noc.syosetu.com';
-  version = '1.2.1';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.NSFW;
-
-  private async checkR18Cookie(url: string) {
-    const urlObj = new URL(url);
-    // check over18 cookie
-    const cookies = await get(urlObj.origin);
-    if (!cookies.over18 || cookies.over18.value !== 'yes') {
-      await set(urlObj.origin, {
-        name: 'over18',
-        value: 'yes',
-        domain: `.${urlObj.host}`,
-      });
-    }
-  }
+  version = '1.2.2';
 
   get filters(): Filters {
     const getLabel = (jp: string, en: string) => `${jp} (${en})`;
@@ -223,6 +205,7 @@ class NocSyosetu extends NekoriPagePlugin {
     return fetchText(url, {
       headers: {
         'User-Agent': UserAgent,
+        Cookie: 'over18=yes',
       },
     });
   }
@@ -267,8 +250,6 @@ class NocSyosetu extends NekoriPagePlugin {
     }
 
     const url = urlObject.toString();
-
-    await this.checkR18Cookie(url);
 
     const body = await this.fetchTextWithUA(url);
 
@@ -322,8 +303,6 @@ class NocSyosetu extends NekoriPagePlugin {
   async parseNovel(
     novelUrl: string,
   ): Promise<Plugin.SourceNovel & { totalPages: number }> {
-    await this.checkR18Cookie(novelUrl);
-
     const body = await this.fetchTextWithUA(novelUrl);
 
     this.checkCacheR18(body);
@@ -396,8 +375,6 @@ class NocSyosetu extends NekoriPagePlugin {
     const url = new URL(novelPath);
     url.searchParams.set('p', page);
 
-    await this.checkR18Cookie(url.toString());
-
     const body = await this.fetchTextWithUA(url.toString());
     const $ = loadCheerio(body);
 
@@ -406,9 +383,7 @@ class NocSyosetu extends NekoriPagePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
-    await this.checkR18Cookie(chapterPath);
-
+  async parseChapter(chapterPath: string): Promise<string> {
     const body = await this.fetchTextWithUA(chapterPath);
 
     const cheerioQuery = loadCheerio(body);
@@ -423,11 +398,7 @@ class NocSyosetu extends NekoriPagePlugin {
       ).html() || '';
 
     // Combine title and content with proper HTML structure
-    return {
-      html: `<h1>${chapterTitle}</h1>${chapterContent}`,
-      state: 'ready',
-      type: 'novel',
-    };
+    return `<h1>${chapterTitle}</h1>${chapterContent}`;
   }
 
   async searchNovels(
@@ -441,8 +412,6 @@ class NocSyosetu extends NekoriPagePlugin {
         ? `&p=${pageNo <= 1 || pageNo > 100 ? '1' : pageNo}` // check if pagenum is between 1 and 100
         : '' // if isn't don't set ?p
     }`;
-
-    await this.checkR18Cookie(url);
 
     const body = await this.fetchTextWithUA(url);
 

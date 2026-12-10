@@ -1,13 +1,12 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { utf8ToBytes } from '@libs/utils';
-import { ecb } from '@nekori/aes';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { Buffer } from '@nekori/utils';
+import { bytesToUtf8, utf8ToBytes } from '@libs/utils';
 import { load } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
+
+import { aesEcbDecrypt, base64ToBytes } from './crypto';
 
 const API_HOSTS = [
   'https://api-01.mottruyen.vn',
@@ -67,11 +66,8 @@ function imageUrl(path: string): string {
 
 function decryptChapterPayload(base64Ciphertext: string): string {
   const key = utf8ToBytes(CHAPTER_AES_KEY);
-  const decipher = ecb(key, { disablePadding: false });
-  const decrypted = decipher.decrypt(
-    new Uint8Array(Buffer.from(base64Ciphertext, 'base64')),
-  );
-  return Buffer.from(decrypted).toString('utf8');
+  const decrypted = aesEcbDecrypt(base64ToBytes(base64Ciphertext), key);
+  return bytesToUtf8(decrypted);
 }
 
 function deepFindContent(node: any, depth = 0): string {
@@ -201,12 +197,12 @@ type ChapterListItem = {
   updatedAt?: string;
 };
 
-class MotTruyenPlugin extends NekoriBasePlugin {
+class MotTruyenPlugin implements Plugin.PluginBase {
   id = 'mottruyen.com.vn';
   name = 'Mọt Truyện';
   icon = 'icon.png';
   site = WEB_HOST;
-  version = '1.0.6';
+  version = '1.0.7';
 
   async popularNovels(
     pageNo: number,
@@ -286,7 +282,7 @@ class MotTruyenPlugin extends NekoriBasePlugin {
     return novel;
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const [storyId, chapterNo] = chapterPath.split('/');
     const json = await apiGet(
       `/api/v1/story/${storyId}/chapter/${chapterNo}/encryption?password=null`,
@@ -318,15 +314,11 @@ class MotTruyenPlugin extends NekoriBasePlugin {
       $(el).replaceWith($(el).text() + '\n');
     });
 
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: $.text()
-        .split('\n')
-        .filter((line: string) => line.trim().length > 0)
-        .map((line: string) => `<p>${line.trim()}</p>`)
-        .join('\n'),
-    };
+    return $.text()
+      .split('\n')
+      .filter((line: string) => line.trim().length > 0)
+      .map((line: string) => `<p>${line.trim()}</p>`)
+      .join('\n');
   }
 
   async searchNovels(

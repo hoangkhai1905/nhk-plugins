@@ -2,7 +2,6 @@ import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
 import { storage } from '@libs/storage';
-import { NekoriBasePlugin } from '@nekori/plugin';
 
 import { Plugin } from '@/types/plugin';
 
@@ -168,12 +167,12 @@ const chapterName = (c: ApiChapter): string => {
   return (isLocked(c) ? '🔒 ' : '') + name;
 };
 
-class FenrirRealmPlugin extends NekoriBasePlugin {
+class FenrirRealmPlugin implements Plugin.PluginBase {
   id = 'fenrirealm';
   name = 'Fenrir Realm';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.1';
+  version = '1.0.2';
   customJS = 'reader.js';
   customCSS = 'reader.css';
 
@@ -353,7 +352,7 @@ class FenrirRealmPlugin extends NekoriBasePlugin {
     return novel;
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const p = splitPath(chapterPath);
     if (!p.slug || !p.chapter) {
       throw fail('Not a Fenrir Realm chapter path: ' + chapterPath);
@@ -371,46 +370,27 @@ class FenrirRealmPlugin extends NekoriBasePlugin {
         'This chapter is locked' +
         (price ? ' (' + price + ' runes)' : '') +
         '. Unlock it on fenrirealm.com to read it here.';
-      return {
-        state: 'checkpoint',
-        type: 'novel',
-        html:
-          '<p>' +
-          escapeHtml(message) +
-          '</p><p><a href="' +
-          escapeHtml(pageUrl) +
-          '">Open this chapter on fenrirealm.com</a></p>',
-        checkpointMessage: message,
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw fail(message);
     }
     if (!/^[0-9a-f-]{8,64}$/i.test(String(c.uuid))) {
       throw fail('Fenrir Realm listed this chapter with an unexpected id.');
     }
-    // The reader script (webview/index.js) replaces this with the text of
-    // the site's reader page; without it, the note says why and what to do.
-    // Each load costs the site a check, so there is no read-ahead.
-    return {
-      state: 'ready',
-      type: 'novel',
-      noPrefetch: true,
-      html:
-        '<div class="fenrir-reader" data-fenrir-page="' +
-        escapeHtml(pageUrl) +
-        '" data-fenrir-uuid="' +
-        escapeHtml(String(c.uuid)) +
-        '">' +
-        '<p class="fenrir-reader-status">Loading this chapter from Fenrir Realm\'s reader page…</p>' +
-        '<p class="fenrir-reader-help">Fenrir Realm gives chapter text only to its own reader page, so this ' +
-        'chapter is read from that page inside the reader. If this message stays: turn on "Use plugin custom ' +
-        'JavaScript" in the reader settings, or open the chapter in WebView. A downloaded copy of a Fenrir ' +
-        'chapter holds only this note and loads the text when opened online.</p>' +
-        '<p><a href="' +
-        escapeHtml(pageUrl) +
-        '">Open this chapter on fenrirealm.com</a></p>' +
-        '</div>',
-    };
+    return (
+      '<div class="fenrir-reader" data-fenrir-page="' +
+      escapeHtml(pageUrl) +
+      '" data-fenrir-uuid="' +
+      escapeHtml(String(c.uuid)) +
+      '">' +
+      '<p class="fenrir-reader-status">Loading this chapter from Fenrir Realm\'s reader page…</p>' +
+      '<p class="fenrir-reader-help">Fenrir Realm gives chapter text only to its own reader page, so this ' +
+      'chapter is read from that page inside the reader. If this message stays: turn on "Use plugin custom ' +
+      'JavaScript" in the reader settings, or open the chapter in WebView. A downloaded copy of a Fenrir ' +
+      'chapter holds only this note and loads the text when opened online.</p>' +
+      '<p><a href="' +
+      escapeHtml(pageUrl) +
+      '">Open this chapter on fenrirealm.com</a></p>' +
+      '</div>'
+    );
   }
 
   resolveUrl(path: string, isNovel?: boolean): string {

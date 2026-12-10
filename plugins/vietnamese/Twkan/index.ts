@@ -1,19 +1,15 @@
 import { fetchText } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
 
-class TwkanPlugin extends NekoriBasePlugin {
+class TwkanPlugin implements Plugin.PluginBase {
   id = 'twkan.com';
   name = 'Twkan';
   icon = 'icon.png';
   site = 'https://twkan.com';
-  version = '1.0.1';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.SAFE;
+  version = '1.0.2';
 
   private chapterLinkRegex = /txt\/\d+\/\d+$/;
 
@@ -29,7 +25,7 @@ class TwkanPlugin extends NekoriBasePlugin {
 
   async popularNovels(
     pageNo: number,
-    { showLatestNovels }: Plugin.PopularNovelsOptions<typeof this.filters>,
+    { showLatestNovels }: Plugin.PopularNovelsOptions,
   ): Promise<Plugin.NovelItem[]> {
     const url = showLatestNovels
       ? `${this.site}/last`
@@ -123,17 +119,10 @@ class TwkanPlugin extends NekoriBasePlugin {
     return novel;
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const html = await fetchText(this.site + chapterPath);
     if (!html) {
-      return {
-        state: 'checkpoint',
-        type: 'novel',
-        html: '<div>Không thể tải nội dung chương. Vui lòng mở trang trong WebView để xác thực và tải lại.</div>',
-        checkpointMessage: 'Site yêu cầu xác thực qua WebView',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('Site yêu cầu xác thực qua WebView');
     }
 
     const $ = loadCheerio(html);
@@ -145,21 +134,10 @@ class TwkanPlugin extends NekoriBasePlugin {
     const chapterHtml = content.html() || '';
 
     if (!chapterHtml && !title) {
-      return {
-        state: 'checkpoint',
-        type: 'novel',
-        html: '<div>Không tìm thấy nội dung chương. Có thể trang bị Cloudflare chặn. Vui lòng mở trong WebView để xác thực và tải lại.</div>',
-        checkpointMessage: 'Không có nội dung chương, cần xác thực qua WebView',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('Không có nội dung chương, cần xác thực qua WebView');
     }
 
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: (title ? `<h1>${title}</h1>\n` : '') + chapterHtml,
-    };
+    return (title ? `<h1>${title}</h1>\n` : '') + chapterHtml;
   }
 
   async searchNovels(

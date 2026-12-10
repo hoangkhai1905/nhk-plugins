@@ -1,8 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -158,14 +156,12 @@ const SORT_OPTIONS = [
   { label: '总收藏排序 (Favorites)', value: 'total_favor' },
 ];
 
-class Ciweimao extends NekoriBasePlugin {
+class Ciweimao implements Plugin.PluginBase {
   id = 'ciweimao.com';
   name = 'Ciweimao';
   icon = 'icon.svg';
   site = 'https://www.ciweimao.com';
-  version = '1.0.4';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.UNSPECIFIED;
+  version = '1.0.5';
   imageRequestInit = {
     headers: { Referer: 'https://www.ciweimao.com/' },
   };
@@ -460,7 +456,7 @@ class Ciweimao extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const chapterId = chapterPath.match(/\/chapter\/(\d+)/)?.[1];
     if (!chapterId) {
       throw new Error(`Invalid Ciweimao chapter path: ${chapterPath}`);
@@ -526,14 +522,10 @@ class Ciweimao extends NekoriBasePlugin {
       }
     });
 
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: $content.html() || '',
-    };
+    return $content.html() || '';
   }
 
-  override resolveUrl(path: string): string {
+  resolveUrl(path: string): string {
     return new URL(path, this.site).href;
   }
 }

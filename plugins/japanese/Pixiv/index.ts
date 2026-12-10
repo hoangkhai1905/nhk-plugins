@@ -1,20 +1,24 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
-import { encodeHtmlEntities } from '@nekori/utils';
 
 import { Plugin } from '@/types/plugin';
 
-class PixivNovelPlugin extends NekoriPagePlugin {
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+class PixivNovelPlugin implements Plugin.PagePlugin {
   id = 'pixiv.novel';
   name = 'Pixiv Novel';
   icon = 'icon.png';
   site = 'https://www.pixiv.net';
-  version = '1.1.1';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.MIXED;
+  version = '1.1.2';
 
   get imageRequestInit() {
     return {
@@ -259,7 +263,7 @@ class PixivNovelPlugin extends NekoriPagePlugin {
   /**
    * Parse chapter content
    */
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const novelIdMatch = chapterPath.match(/\/ajax\/novel\/(\d+)/);
     if (!novelIdMatch) throw new Error('Invalid chapter path');
 
@@ -268,15 +272,11 @@ class PixivNovelPlugin extends NekoriPagePlugin {
     );
 
     const content = body?.content || '';
-    return {
-      type: 'novel',
-      html: `<div>${content
-        .split('\n')
-        .filter((line: string) => line.trim().length > 0)
-        .map((line: string) => `<p>${encodeHtmlEntities(line.trim())}</p>`)
-        .join('<br/>')}</div>`,
-      state: 'ready',
-    };
+    return `<div>${content
+      .split('\n')
+      .filter((line: string) => line.trim().length > 0)
+      .map((line: string) => `<p>${encodeHtmlEntities(line.trim())}</p>`)
+      .join('<br/>')}</div>`;
   }
 
   /**

@@ -1,13 +1,39 @@
 import { fetchApi, fetchText } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
 import { storage } from '@libs/storage';
-import { get, set, setFromResponse } from '@nekori/cookie';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { decodeHtmlEntities, encodeHtmlEntities } from '@nekori/utils';
 /* eslint-disable no-useless-escape */
 import { load as parseHTML } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
+
+const HTML_ENTITY_DECODE: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(
+    /&(amp|lt|gt|quot|apos|nbsp|#(\d+)|#x([0-9a-f]+));/gi,
+    (match, name: string, dec?: string, hex?: string) => {
+      if (dec) return String.fromCodePoint(Number(dec));
+      if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
+      return HTML_ENTITY_DECODE[name.toLowerCase()] ?? match;
+    },
+  );
+}
+
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 import { ABT_HOSTS, HOST_PATTERNS, looksLikeExternalUrl } from './ExternalURL';
 import filters from './filters';
@@ -299,18 +325,18 @@ function wrapWithParagraphs(rawText: string): string {
   return htmlResult;
 }
 
-class SangTacVietPlugin extends NekoriBasePlugin {
+class SangTacVietPlugin implements Plugin.PluginBase {
   id = 'sangtacviet';
   name = 'Sáng Tác Việt';
   icon = 'icon.png';
   customJS = 'custom.js';
   filters = filters;
+  private cookieJar = new Map<string, Record<string, string>>();
 
   get site() {
     return DOMAINS[this.selectedDomain] || SITE;
   }
-  version = '1.1.3';
-  minApiVersion = 2;
+  version = '1.1.4';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -386,7 +412,34 @@ class SangTacVietPlugin extends NekoriBasePlugin {
     return storage.get('forceFetch') as boolean;
   }
 
-  async applyTranslationCookies(origin: string): Promise<void> {
+  private getOriginJar(origin: string): Record<string, string> {
+    let jar = this.cookieJar.get(origin);
+    if (!jar) {
+      jar = {};
+      this.cookieJar.set(origin, jar);
+    }
+    return jar;
+  }
+
+  private absorbSetCookieHeader(origin: string, header: string): void {
+    const jar = this.getOriginJar(origin);
+    const parts = header.split(/,(?=\s*[A-Za-z0-9_-]+=)/);
+    for (const raw of parts) {
+      const seg = raw.split(';')[0].trim();
+      if (!seg) continue;
+      const eq = seg.indexOf('=');
+      if (eq <= 0) continue;
+      const name = seg.substring(0, eq).trim();
+      const value = seg.substring(eq + 1).trim();
+      if (!name || value === '' || /max-age=0/i.test(raw)) {
+        delete jar[name];
+      } else {
+        jar[name] = value;
+      }
+    }
+  }
+
+  applyTranslationCookies(origin: string): void {
     let transmode: string;
     let foreignlang: string;
 
@@ -411,17 +464,16 @@ class SangTacVietPlugin extends NekoriBasePlugin {
       }
     }
 
-    await set(origin, { name: 'transmode', value: transmode });
-    await set(origin, { name: 'foreignlang', value: foreignlang });
+    const jar = this.getOriginJar(origin);
+    jar.transmode = transmode;
+    jar.foreignlang = foreignlang;
   }
 
-  private async _cookieHeader(origin: string): Promise<Record<string, string>> {
-    const jar = await get(origin);
+  private _cookieHeader(origin: string): Record<string, string> {
+    const jar = this.getOriginJar(origin);
     const parts: string[] = [];
     for (const k in jar) {
-      const c = jar[k];
-      const v = typeof c === 'string' ? c : c && c.value;
-      if (v) parts.push(k + '=' + v);
+      if (jar[k]) parts.push(`${k}=${jar[k]}`);
     }
     return parts.length ? { Cookie: parts.join('; ') } : {};
   }
@@ -677,14 +729,7 @@ class SangTacVietPlugin extends NekoriBasePlugin {
     }
   }
 
-  // @ts-expect-error - public method with auto-retry wrapper
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
-    // Code 5 is a transient anti-bot/session rejection (e.g. the reader
-    // WebView and net.request racing over the shared `_ac` token on the
-    // Cloudflare-protected HTTPS domain). It almost always clears on retry
-    // with a fresh probe, so always allow a few attempts even when the
-    // user-facing autoRetry toggle is off. `shouldStopRetry` still gates
-    // genuinely fatal codes (captcha, login, deleted book).
+  async parseChapter(chapterPath: string): Promise<string> {
     const autoRetryEnabled = this.autoRetry;
     const maxRetries = autoRetryEnabled ? 10 : 4;
     let attempt = 0;
@@ -700,7 +745,6 @@ class SangTacVietPlugin extends NekoriBasePlugin {
           throw err;
         }
         console.warn(`Failed to load chapter (attempt ${attempt}):`, err);
-        // Honor the server's `time` hint when present, else 1s.
         const waitMs =
           err instanceof STVChapterError &&
           typeof err.raw?.time === 'number' &&
@@ -711,11 +755,10 @@ class SangTacVietPlugin extends NekoriBasePlugin {
         await new Promise(res => setTimeout(res, waitMs));
       }
     }
+    throw new Error('Không thể tải chương.');
   }
 
-  private async _parseChapter(
-    chapterPath: string,
-  ): Promise<Plugin.ChapterContent> {
+  private async _parseChapter(chapterPath: string): Promise<string> {
     // Path: /truyen/{host}/{sty}/{bookid}/{chapterId}/
     const pathParts = chapterPath.replace(/^\/|\/$/g, '').split('/');
     const bookHost = pathParts[1] || '';
@@ -724,16 +767,8 @@ class SangTacVietPlugin extends NekoriBasePlugin {
     const referer = `${this.site}${chapterPath}`;
 
     const origin = new URL(this.site).origin;
-
-    // Step 0: clear the chapter API's anti-bot/session cookies but preserve
-    // translation preference AND Cloudflare clearance (cf_clearance/__cf_bm).
-    // Wiping ALL session cookies via removeSessionCookies() used to delete the
-    // Cloudflare clearance that the WebView solved, forcing every request on
-    // the HTTPS domain through a fresh bot challenge -> code 5. Keep cf_* and
-    // transmode/foreignlang; only expire the site anti-bot tokens.
-    const oldCookies = await get(origin);
-    const epoch = new Date(0).toISOString();
-    for (const k in oldCookies) {
+    const oldJar = this.getOriginJar(origin);
+    for (const k of Object.keys(oldJar)) {
       const lower = k.toLowerCase();
       const keep =
         lower.startsWith('cf_') ||
@@ -742,46 +777,35 @@ class SangTacVietPlugin extends NekoriBasePlugin {
         lower === 'transmode' ||
         lower === 'foreignlang';
       if (!keep) {
-        // Truly delete (expires in the past), preserving the original
-        // domain/path so Chromium matches the exact stored cookie.
-        // Merely setting value='' left empty PHPSESSID/_ac cookies that
-        // poisoned the session -> code 7 after a few chapters.
-        await set(origin, {
-          name: k,
-          value: '',
-          domain: oldCookies[k].domain,
-          path: oldCookies[k].path,
-          expires: epoch,
-        });
+        delete oldJar[k];
       }
     }
 
     // Set translation cookies BEFORE Step 1 so the server sees them
     // on the very first request (session creation).
-    await this.applyTranslationCookies(origin);
+    this.applyTranslationCookies(origin);
 
     // Step 1: prime the session — sends translation cookies with the GET.
     try {
       const pageRes = await fetchApi(referer, {
-        headers: { ...(await this._cookieHeader(origin)) },
+        headers: { ...this._cookieHeader(origin) },
       });
       const html = await pageRes.text();
       const firstCookies = this.extractCookiesFromHtml(html);
+      const jar = this.getOriginJar(origin);
       for (const k in firstCookies) {
-        await set(origin, {
-          name: k,
-          value: firstCookies[k],
-        });
+        jar[k] = firstCookies[k];
       }
-      if (pageRes.headers.get('set-cookie')) {
-        await setFromResponse(origin, pageRes.headers.get('set-cookie')!);
+      const setCookieVal = pageRes.headers.get('set-cookie');
+      if (setCookieVal) {
+        this.absorbSetCookieHeader(origin, setCookieVal);
       }
     } catch {
       // continue — server may still recognise the WebView's cookie jar
     }
 
     // Re-apply translation cookies in case Step 1's Set-Cookie overwrote them.
-    await this.applyTranslationCookies(origin);
+    this.applyTranslationCookies(origin);
 
     const apiUrl = new URL(`${this.site}/index.php`);
     apiUrl.searchParams.set('bookid', bookId);
@@ -792,58 +816,36 @@ class SangTacVietPlugin extends NekoriBasePlugin {
     apiUrl.searchParams.set('sty', '1');
     apiUrl.searchParams.set('exts', '');
 
-    // Step 2: probe POST that rotates `_ac`.
-    // The browser sends the current `_ac` cookie value as the POST body.
-    // The response issues a fresh `_ac` via Set-Cookie; the real request MUST
-    // send that rotated value or the server rejects with code 5 (err 4002).
-    // Parse it from the Set-Cookie header; fall back to re-reading the jar.
     let rotatedAc: string | null = null;
     try {
-      const jar = await get(origin);
-      const acValue =
-        (jar._ac && (typeof jar._ac === 'string' ? jar._ac : jar._ac.value)) ||
-        '';
+      const acValue = this.getOriginJar(origin)._ac || '';
       const probeRes = await fetchApi(apiUrl.toString(), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           'X-Requested-With': 'XmlHttpRequest',
           Referer: referer,
-          ...(await this._cookieHeader(origin)),
+          ...this._cookieHeader(origin),
         },
         body: acValue,
       });
       await probeRes.text();
       const probeSetCookie = probeRes.headers.get('set-cookie');
       if (probeSetCookie) {
-        // Parse the rotated `_ac` straight from the response header — the most
-        // reliable source, independent of jar flush timing.
         for (const m of probeSetCookie.matchAll(/(?:^|,|;)\s*_ac=([^;,]+)/gi)) {
           rotatedAc = m[1];
         }
-        await setFromResponse(origin, probeSetCookie);
+        this.absorbSetCookieHeader(origin, probeSetCookie);
       }
     } catch {
       // probe is best-effort; carry on
     }
 
-    // Fallback: if set-cookie parsing found nothing (Headers may strip it in
-    // some runtimes), re-read the shared jar — the host persists the probe's
-    // Set-Cookie into it before the body resolves.
     if (!rotatedAc) {
-      const freshJar = await get(origin);
-      rotatedAc =
-        (freshJar._ac &&
-          (typeof freshJar._ac === 'string'
-            ? freshJar._ac
-            : freshJar._ac.value)) ||
-        null;
+      rotatedAc = this.getOriginJar(origin)._ac || null;
     }
 
-    // Step 3: actual chapter fetch using the rotated cookies.
-    // Rebuild the Cookie header from the fresh jar so the rotated `_ac` is
-    // guaranteed present (the plugin header overrides the jar per-name).
-    const realCookieHeader = { ...(await this._cookieHeader(origin)) };
+    const realCookieHeader = { ...this._cookieHeader(origin) };
     if (rotatedAc) {
       const cookie = (realCookieHeader.Cookie ||
         realCookieHeader.cookie ||
@@ -879,24 +881,17 @@ class SangTacVietPlugin extends NekoriBasePlugin {
       const applyName = this.autoName && this.translateEnabled;
       const content = normalizeChapterHtml(host, rawData, applyName);
       const title = data.chaptername?.trim();
-      return {
-        state: 'ready',
-        type: 'novel',
-        html:
-          (title ? `<h2>${title}</h2>` : '') +
-          wrapWithParagraphs(content).replace(/http:\/\//g, 'https://'),
-      };
+      return (
+        (title ? `<h2>${title}</h2>` : '') +
+        wrapWithParagraphs(content).replace(/http:\/\//g, 'https://')
+      );
     } else {
       console.warn('Unexpected chapter API response', data);
       switch (String(data.code)) {
         case '21': {
-          return {
-            state: 'checkpoint',
-            type: 'novel',
-            noCache: true,
-            noPrefetch: true,
-            html: "<div id='captcha-placeholder'><p id='removed'>Bạn đã gặp captcha! Đây là placeholder, nếu captcha không xuất hiện, bạn cần tải lại trang để hiện captcha!</p></div>",
-          };
+          throw new Error(
+            'SangTacViet yêu cầu xác thực captcha. Hãy mở WebView rồi thử lại.',
+          );
         }
         default: {
           throw new STVChapterError(Number(data.code), data);

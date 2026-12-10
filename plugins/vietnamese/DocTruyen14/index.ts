@@ -1,8 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriPagePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as parseHTML } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -20,14 +18,12 @@ const CATEGORIES = [
 
 const CHAPTERS_PER_PAGE = 100;
 
-class DocTruyen14 extends NekoriPagePlugin {
+class DocTruyen14 implements Plugin.PagePlugin {
   id = 'doctruyen14';
   name = 'DocTruyen14';
   icon = 'icon.png';
   site = 'https://doctruyen14.net';
-  version = '1.0.1';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.NSFW;
+  version = '1.0.2';
 
   filters = {
     category: {
@@ -219,7 +215,7 @@ class DocTruyen14 extends NekoriPagePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const html = await this.getHtml(this.toAbsoluteUrl(chapterPath));
     const $ = parseHTML(html);
     const contentSelectors = [
@@ -254,22 +250,11 @@ class DocTruyen14 extends NekoriPagePlugin {
     }
 
     if (!content.trim()) {
-      return {
-        state: 'checkpoint',
-        type: 'novel',
-        html: '<p>Không tìm thấy nội dung chương. Vui lòng mở trang trong WebView và thử lại.</p>',
-        checkpointMessage: 'Không tìm thấy nội dung chương',
-        noCache: true,
-        noPrefetch: true,
-      };
+      throw new Error('Không tìm thấy nội dung chương');
     }
 
     const title = $('h1.entry-title').first().text().trim();
-    return {
-      state: 'ready',
-      type: 'novel',
-      html: (title ? `<h1>${title}</h1>` : '') + content,
-    };
+    return (title ? `<h1>${title}</h1>` : '') + content;
   }
 
   async searchNovels(

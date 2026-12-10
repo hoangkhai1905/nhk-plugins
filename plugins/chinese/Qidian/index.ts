@@ -1,9 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { get as getCookies, set as setCookie } from '@nekori/cookie';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -25,14 +22,12 @@ const FEMALE_CATEGORIES = new Set([
 const CSRF_CHARS =
   'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
-class QidianPlugin extends NekoriBasePlugin {
+class QidianPlugin implements Plugin.PluginBase {
   id = 'qidian.com';
   name = 'Qidian';
   icon = 'icon.svg';
   site = 'https://www.qidian.com';
-  version = '1.0.2';
-  contentType = ContentType.NOVEL;
-  contentWarning = ContentWarning.UNSPECIFIED;
+  version = '1.0.3';
 
   private cachedCsrfToken: string | undefined;
 
@@ -200,37 +195,11 @@ class QidianPlugin extends NekoriBasePlugin {
     }
   }
 
-  private async resolveCsrfToken(): Promise<{
-    token: string;
-    fromJar: boolean;
-  }> {
-    try {
-      const cookies = await getCookies(this.site);
-      const token = cookies?.['_csrfToken']?.value?.trim();
-      if (token) {
-        this.cachedCsrfToken = token;
-        return { token, fromJar: true };
-      }
-    } catch {
-      // Fallback when host cookie reader is unavailable
-    }
-
+  private resolveCsrfToken(): string {
     if (!this.cachedCsrfToken) {
       this.cachedCsrfToken = this.generateCsrfToken();
-      try {
-        await setCookie(this.site, {
-          name: '_csrfToken',
-          value: this.cachedCsrfToken,
-          domain: '.qidian.com',
-          path: '/',
-        });
-        return { token: this.cachedCsrfToken, fromJar: true };
-      } catch {
-        // Fallback to manual Cookie header
-      }
     }
-
-    return { token: this.cachedCsrfToken, fromJar: false };
+    return this.cachedCsrfToken;
   }
 
   private async requestWebcommon(
@@ -238,12 +207,12 @@ class QidianPlugin extends NekoriBasePlugin {
     params: URLSearchParams,
     referer = `${this.site}/`,
   ): Promise<Record<string, unknown>> {
-    const csrf = await this.resolveCsrfToken();
-    params.set('_csrfToken', csrf.token);
-    const headers: Record<string, string> = { Referer: referer };
-    if (!csrf.fromJar) {
-      headers.Cookie = `_csrfToken=${csrf.token}`;
-    }
+    const token = this.resolveCsrfToken();
+    params.set('_csrfToken', token);
+    const headers: Record<string, string> = {
+      Referer: referer,
+      Cookie: `_csrfToken=${token}`,
+    };
 
     let response = await fetchApi(
       `${this.site}${endpointPath}?${params.toString()}`,
@@ -253,13 +222,6 @@ class QidianPlugin extends NekoriBasePlugin {
 
     if (response.status === 403) {
       this.cachedCsrfToken = this.generateCsrfToken();
-      await setCookie(this.site, {
-        name: '_csrfToken',
-        value: this.cachedCsrfToken,
-        domain: '.qidian.com',
-        path: '/',
-      }).catch(() => undefined);
-
       params.set('_csrfToken', this.cachedCsrfToken);
       response = await fetchApi(
         `${this.site}${endpointPath}?${params.toString()}`,
@@ -552,9 +514,7 @@ class QidianPlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(
-    chapterPath: string,
-  ): Promise<{ state: 'ready'; type: 'novel'; html: string }> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const match = chapterPath.match(/\/chapter\/(\d+)\/(\d+)/);
     if (!match) throw new Error(`Invalid Qidian chapter path: ${chapterPath}`);
 
@@ -600,7 +560,7 @@ class QidianPlugin extends NekoriBasePlugin {
           `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`,
       )
       .join('');
-    return { state: 'ready', type: 'novel', html };
+    return html;
   }
 
   resolveUrl(path: string, isNovel = true): string {

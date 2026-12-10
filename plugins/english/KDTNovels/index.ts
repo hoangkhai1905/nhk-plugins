@@ -1,7 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
 import { CheerioAPI, load as parseHTML } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -91,12 +90,12 @@ function chapterGroups(html: string): ChapterGroup[] | undefined {
   return undefined;
 }
 
-class KDTNovelsPlugin extends NekoriBasePlugin {
+class KDTNovelsPlugin implements Plugin.PluginBase {
   id = 'kdtnovels';
   name = 'KDT Novels';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.0';
+  version = '1.0.1';
   customJS = 'reader.js';
   customCSS = 'reader.css';
 
@@ -290,28 +289,22 @@ class KDTNovelsPlugin extends NekoriBasePlugin {
     return novel;
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     const page = escapeHtml(SITE + chapterPath.replace(/^\/+|\/+$/g, '') + '/');
-    // The reader script (webview/index.js) replaces this with the text of the
-    // site's chapter page; without it, the note says why and what to do.
-    return {
-      state: 'ready',
-      type: 'novel',
-      noPrefetch: true,
-      html:
-        '<div class="kdt-reader" data-kdt-page="' +
-        page +
-        '">' +
-        '<p class="kdt-reader-status">Loading this chapter from KDT Novels\' own page…</p>' +
-        '<p class="kdt-reader-help">KDT Novels gives chapter text only to its own chapter page, so this ' +
-        'chapter is read from that page inside the reader. If this message stays: turn on "Use plugin custom ' +
-        'JavaScript" in the reader settings, or open the chapter in WebView. A downloaded copy holds only this ' +
-        'note and loads the text when opened online.</p>' +
-        '<p><a href="' +
-        page +
-        '">Open this chapter on kdtnovels.net</a></p>' +
-        '</div>',
-    };
+    return (
+      '<div class="kdt-reader" data-kdt-page="' +
+      page +
+      '">' +
+      '<p class="kdt-reader-status">Loading this chapter from KDT Novels\' own page…</p>' +
+      '<p class="kdt-reader-help">KDT Novels gives chapter text only to its own chapter page, so this ' +
+      'chapter is read from that page inside the reader. If this message stays: turn on "Use plugin custom ' +
+      'JavaScript" in the reader settings, or open the chapter in WebView. A downloaded copy holds only this ' +
+      'note and loads the text when opened online.</p>' +
+      '<p><a href="' +
+      page +
+      '">Open this chapter on kdtnovels.net</a></p>' +
+      '</div>'
+    );
   }
 }
 

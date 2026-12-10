@@ -2,9 +2,6 @@ import { fetchText } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { isUrlAbsolute } from '@libs/isAbsoluteUrl';
 import { NovelStatus } from '@libs/novelStatus';
-import { NekoriBasePlugin } from '@nekori/plugin';
-import { ContentType, ContentWarning } from '@nekori/pluginMetadata';
-import { decodeHtmlEntities, encodeHtmlEntities } from '@nekori/utils';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -13,6 +10,35 @@ const SITE = 'https://cosplaytele.com';
 
 const PHOTOS_SUFFIX = '#cosplaytele-photos';
 const VIDEO_SUFFIX = '#cosplaytele-video';
+
+const HTML_ENTITY_DECODE: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(
+    /&(amp|lt|gt|quot|apos|nbsp|#(\d+)|#x([0-9a-f]+));/gi,
+    (match, name: string, dec?: string, hex?: string) => {
+      if (dec) return String.fromCodePoint(Number(dec));
+      if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
+      return HTML_ENTITY_DECODE[name.toLowerCase()] ?? match;
+    },
+  );
+}
+
+function encodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 const levelCosplayOptions = [
   { label: 'All', value: '' },
@@ -167,15 +193,12 @@ function collectVideoEmbeds($: ReturnType<typeof loadCheerio>): string[] {
   return embeds;
 }
 
-class CosplayTelePlugin extends NekoriBasePlugin {
+class CosplayTelePlugin implements Plugin.PluginBase {
   id = 'cosplaytele';
   name = 'CosplayTele';
   icon = 'icon.png';
   site = SITE;
-  version = '1.1.2';
-  minApiVersion = 2;
-  contentType = ContentType.MIXED;
-  contentWarning = ContentWarning.NSFW;
+  version = '1.1.3';
 
   customJS = 'custom.js';
   customCSS = 'custom.css';
@@ -285,21 +308,14 @@ class CosplayTelePlugin extends NekoriBasePlugin {
     };
   }
 
-  async parseChapter(chapterPath: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(chapterPath: string): Promise<string> {
     if (chapterPath.endsWith(PHOTOS_SUFFIX)) {
       const novelPath = chapterPath.slice(0, -PHOTOS_SUFFIX.length);
       const html = await this.fetchPage(novelPath);
       const $ = loadCheerio(html);
       const photos = collectPhotoUrls($);
       if (!photos.length) {
-        return {
-          html: '<p>No photos found in this post.</p>',
-          state: 'checkpoint',
-          type: 'image',
-          noCache: true,
-          noPrefetch: true,
-          checkpointMessage: 'No photos found in this post.',
-        };
+        throw new Error('No photos found in this post.');
       }
       const imgs = photos
         .map(
@@ -307,11 +323,7 @@ class CosplayTelePlugin extends NekoriBasePlugin {
             `<figure style="margin:0 0 1rem;"><img src="${encodeHtmlEntities(url)}" alt="" style="max-width:100%;height:auto;display:block;margin:0 auto;" loading="lazy"/></figure>`,
         )
         .join('\n');
-      return {
-        html: `<div class="cosplaytele-photos">${imgs}</div>`,
-        state: 'ready',
-        type: 'image',
-      };
+      return `<div class="cosplaytele-photos">${imgs}</div>`;
     }
 
     if (chapterPath.endsWith(VIDEO_SUFFIX)) {
@@ -320,27 +332,14 @@ class CosplayTelePlugin extends NekoriBasePlugin {
       const $ = loadCheerio(html);
       const embeds = collectVideoEmbeds($);
       if (!embeds.length) {
-        return {
-          html: '<p>No embedded video on this post.</p>',
-          state: 'checkpoint',
-          type: 'video',
-          noCache: true,
-          noPrefetch: true,
-          checkpointMessage: 'No embedded video on this post.',
-        };
+        throw new Error('No embedded video on this post.');
       }
 
       const embedJson = encodeHtmlEntities(JSON.stringify(embeds));
-      return {
-        html: [
-          '<meta name="nekori-video-mode" content="lazy">',
-          `<div id="cosplaytele-player" data-embeds="${embedJson}" style="display:none"></div>`,
-        ].join('\n'),
-        state: 'ready',
-        type: 'video',
-        noCache: true,
-        noPrefetch: true,
-      };
+      return [
+        '<meta name="nekori-video-mode" content="lazy">',
+        `<div id="cosplaytele-player" data-embeds="${embedJson}" style="display:none"></div>`,
+      ].join('\n');
     }
 
     throw new Error('Invalid chapter path: ' + chapterPath);

@@ -1,23 +1,39 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
-import {
-  assertNoChallenge,
-  checkResponse,
-  createPluginError,
-  PluginError,
-} from '@libs/pluginError';
-import { NekoriPagePlugin } from '@nekori/plugin';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
 
-class StoryaPlugin extends NekoriPagePlugin {
+const CHALLENGE_TITLES = new Set([
+  'bot verification',
+  'you are being redirected...',
+  'un instant...',
+  'one moment...',
+  'just a moment...',
+  'redirecting...',
+  'attention required! | cloudflare',
+]);
+
+function checkResponse(response: Response, search = false): Response {
+  if (response.ok || (search && response.status === 404)) return response;
+  throw new Error(`Storya returned HTTP ${response.status}`);
+}
+
+function assertNoChallenge(html: string): void {
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim().toLowerCase() : '';
+  if (title && (CHALLENGE_TITLES.has(title) || /\bcloudflare\b/i.test(title))) {
+    throw new Error('Cloudflare verification required in WebView');
+  }
+}
+
+class StoryaPlugin implements Plugin.PagePlugin {
   id = 'storya.click';
   name = 'Storya';
   icon = 'icon.png';
   site = 'https://storya.click';
-  version = '1.1.0';
+  version = '1.1.1';
   filters = {
     genre: {
       label: 'Thể loại',
@@ -62,10 +78,10 @@ class StoryaPlugin extends NekoriPagePlugin {
   } satisfies Filters;
 
   private async page(url: string, list = false) {
-    const response = checkResponse(await fetchApi(url), { search: list });
+    const response = checkResponse(await fetchApi(url), list);
     if (response.status === 404) return load('');
     const html = await response.text();
-    assertNoChallenge(html, url, response.url);
+    assertNoChallenge(html);
     return load(html);
   }
 
@@ -157,7 +173,7 @@ class StoryaPlugin extends NekoriPagePlugin {
     const $ = await this.novelPage(path);
     const heading = $('main h1').first();
     const name = heading.text().trim();
-    if (!name) throw createPluginError(PluginError.NovelNotFound);
+    if (!name) throw new Error('Novel not found');
     const metadata = heading.siblings().text();
     const rating = Number(metadata.match(/(\d+(?:\.\d+)?)\s*\/\s*10/)?.[1]);
     const genres = $('main a[href^="/vi/genres/"]')
@@ -194,14 +210,18 @@ class StoryaPlugin extends NekoriPagePlugin {
     return { chapters: this.chapters(await this.novelPage(path, page), path) };
   }
 
-  async parseChapter(path: string): Promise<Plugin.ChapterContent> {
+  async parseChapter(path: string): Promise<string> {
     const $ = await this.page(this.resolveUrl(path));
     const content = $('div.reader-content').first();
     content.find('script, style, form, iframe, ins').remove();
     const html = content.html()?.trim();
     if (!html || !content.text().trim())
-      throw createPluginError(PluginError.EmptyContent);
-    return { state: 'ready', type: 'novel', html };
+      throw new Error('Chapter content is empty');
+    return html;
+  }
+
+  resolveUrl(path: string): string {
+    return this.site + path;
   }
 }
 
