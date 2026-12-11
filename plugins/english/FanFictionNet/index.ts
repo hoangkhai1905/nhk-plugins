@@ -1,5 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 import { CheerioAPI, load } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -41,8 +42,26 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
   name = 'FanFiction.Net';
   icon = 'icon.png';
   site = 'https://www.fanfiction.net';
-  version = '1.0.1';
+  version = '1.0.2';
   filters = filters;
+
+  pluginSettings: Plugin.PluginSettings = {
+    searchMode: {
+      type: 'Select',
+      label: 'Chế độ tìm kiếm / Search Mode',
+      value: 'auto',
+      options: [
+        { label: 'Tự động (Truyện → Tác giả nếu trống)', value: 'auto' },
+        { label: 'Chỉ tìm tên truyện (Stories)', value: 'story' },
+        { label: 'Tìm theo tác giả (Authors)', value: 'author' },
+      ],
+    },
+  };
+
+  private get searchMode(): string {
+    const val = storage.get('searchMode');
+    return val === 'story' || val === 'author' ? val : 'auto';
+  }
 
   imageRequestInit: Plugin.ImageRequestInit = {
     headers: {
@@ -92,11 +111,14 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     return load(html);
   }
 
-  private parseStoryList($: CheerioAPI): Plugin.NovelItem[] {
+  private parseStoryList(
+    $: CheerioAPI,
+    selector = '.z-list',
+  ): Plugin.NovelItem[] {
     const novels: Plugin.NovelItem[] = [];
     const seen = new Set<string>();
 
-    $('.z-list').each((_, element) => {
+    $(selector).each((_, element) => {
       const card = $(element);
       const titleLink = card.find('a.stitle').first();
       const rawHref = titleLink.attr('href');
@@ -118,6 +140,63 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     return novels;
   }
 
+  private async fetchAuthorStories(
+    authorPathOrUrl: string,
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const path = this.normalizePath(authorPathOrUrl);
+    const $ = await this.fetchDocument(path);
+    const stories = $('.z-list.mystories').length
+      ? this.parseStoryList($, '.z-list.mystories')
+      : this.parseStoryList($, '.z-list:not(.favstories)');
+    const pageSize = 25;
+    const start = Math.max(pageNo - 1, 0) * pageSize;
+    return stories.slice(start, start + pageSize);
+  }
+
+  private async resolveAuthorStories(
+    authorInput: string,
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const trimmed = authorInput.trim();
+    if (!trimmed) return [];
+
+    const directMatch = trimmed.match(/\/u\/(\d+)(?:\/[^/?#]*)?/i);
+    if (directMatch) {
+      return this.fetchAuthorStories(`/u/${directMatch[1]}/`, pageNo);
+    }
+
+    if (/^\d{4,}$/.test(trimmed)) {
+      return this.fetchAuthorStories(`/u/${trimmed}/`, pageNo);
+    }
+
+    const url = new URL(`${this.site}/search/`);
+    url.searchParams.set('keywords', trimmed);
+    url.searchParams.set('ready', '1');
+    url.searchParams.set('type', 'writer');
+    const $ = await this.fetchDocument(url.toString());
+
+    const candidates: { href: string; name: string }[] = [];
+    const seenUsers = new Set<string>();
+    $('a[href^="/u/"]').each((_, el) => {
+      const href = $(el).attr('href') || '';
+      const idMatch = href.match(/^\/u\/(\d+)/);
+      if (!idMatch || seenUsers.has(idMatch[1])) return;
+      seenUsers.add(idMatch[1]);
+      const name = ($(el).find('b').first().text() || $(el).text())
+        .replace(/\s+/g, ' ')
+        .trim();
+      candidates.push({ href: `/u/${idMatch[1]}/`, name });
+    });
+
+    if (candidates.length === 0) return [];
+
+    const lowerQuery = trimmed.toLowerCase();
+    const exact = candidates.find(c => c.name.toLowerCase() === lowerQuery);
+    const target = exact || candidates[0];
+    return this.fetchAuthorStories(target.href, pageNo);
+  }
+
   async popularNovels(
     pageNo: number,
     {
@@ -125,13 +204,22 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
       showLatestNovels,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    const authorFilter = appliedFilters?.author?.value?.trim();
+    if (authorFilter && !showLatestNovels) {
+      return this.resolveAuthorStories(authorFilter, pageNo);
+    }
+
     const customFandom = appliedFilters?.fandomPath?.value?.trim();
     let basePath = customFandom
       ? this.normalizePath(customFandom)
-      : appliedFilters?.category?.value ?? this.filters.category.value;
+      : appliedFilters?.category?.value || this.filters.category.value;
 
     if (showLatestNovels && !customFandom) {
       basePath = '/j/0/0/0/';
+    }
+
+    if (!basePath || basePath === '/') {
+      basePath = this.filters.category.value;
     }
 
     if (basePath.startsWith('/j/')) {
@@ -147,9 +235,9 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     const url = new URL(`${this.site}${basePath}`);
     const srt = showLatestNovels
       ? '1'
-      : appliedFilters?.sort?.value ?? this.filters.sort.value;
+      : appliedFilters?.sort?.value || this.filters.sort.value;
     const s = appliedFilters?.status?.value ?? this.filters.status.value;
-    const r = appliedFilters?.rating?.value ?? this.filters.rating.value;
+    const r = appliedFilters?.rating?.value || this.filters.rating.value;
     const lan = appliedFilters?.language?.value ?? this.filters.language.value;
 
     url.searchParams.set('srt', srt);
@@ -162,13 +250,10 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     return this.parseStoryList($);
   }
 
-  async searchNovels(
-    searchTerm: string,
+  private async searchStories(
+    query: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const query = searchTerm.trim();
-    if (!query) return [];
-
     const url = new URL(`${this.site}/search/`);
     url.searchParams.set('keywords', query);
     url.searchParams.set('ready', '1');
@@ -179,6 +264,35 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
 
     const $ = await this.fetchDocument(url.toString());
     return this.parseStoryList($);
+  }
+
+  async searchNovels(
+    searchTerm: string,
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const query = searchTerm.trim();
+    if (!query) return [];
+
+    if (/\/u\/\d+/i.test(query)) {
+      return this.resolveAuthorStories(query, pageNo);
+    }
+
+    const authorPrefix = query.match(/^(?:author:|tacgia:|@)\s*(.+)$/i);
+    if (authorPrefix?.[1]) {
+      return this.resolveAuthorStories(authorPrefix[1], pageNo);
+    }
+
+    const mode = this.searchMode;
+    if (mode === 'author') {
+      return this.resolveAuthorStories(query, pageNo);
+    }
+
+    const stories = await this.searchStories(query, pageNo);
+    if (stories.length > 0 || mode === 'story' || pageNo > 1) {
+      return stories;
+    }
+
+    return this.resolveAuthorStories(query, pageNo);
   }
 
   private parseStoryMetadata(rawMeta: string): {

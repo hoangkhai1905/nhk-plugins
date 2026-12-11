@@ -50,6 +50,11 @@ export default {
     label: 'Custom Fandom Path (optional, e.g. /anime/Fairy-Tail/)',
     value: '',
   },
+  author: {
+    type: FilterTypes.TextInput,
+    label: 'Author Name or /u/<id> (optional, ignores fandom)',
+    value: '',
+  },
   sort: {
     type: FilterTypes.Picker,
     label: 'Sort By',
