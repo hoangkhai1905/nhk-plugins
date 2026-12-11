@@ -1,6 +1,9 @@
 import { Filters, FilterTypes } from '@libs/filterInputs';
 
+import { PRESET_FILTER } from './presets';
+
 export default {
+  preset: PRESET_FILTER,
   source: {
     value: '',
     label: 'Nguồn / Source',

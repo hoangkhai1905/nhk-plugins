@@ -38,6 +38,11 @@ function encodeHtmlEntities(text: string): string {
 import { ABT_HOSTS, HOST_PATTERNS, looksLikeExternalUrl } from './ExternalURL';
 import filters from './filters';
 import { applyNameEngine } from './nameEngine';
+import {
+  resolvePresetOrFilters,
+  resolveSavedSearchCommand,
+  SAVED_SEARCH_SETTINGS,
+} from './presets';
 import { STVChapterError } from './STVError';
 
 const SITE = 'https://sangtacviet.app';
@@ -342,7 +347,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     return this.activeOrigin || this.site;
   }
 
-  version = '1.1.6';
+  version = '1.1.7';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -393,6 +398,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       label: 'Hiện thống kê & bình luận trong tóm tắt',
       value: true,
     },
+    ...SAVED_SEARCH_SETTINGS,
   };
 
   get selectedDomain(): string {
@@ -654,7 +660,16 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const { filters } = options;
+    const resolved = resolvePresetOrFilters(
+      pageNo,
+      options.filters,
+      options.showLatestNovels,
+    );
+    if (resolved.kind === 'search') {
+      return this.searchNovels(resolved.query, pageNo);
+    }
+
+    const filters = resolved.filters;
     const library = filters?.library?.value || '';
     if (library === 'bookmarked' || library === 'mybook') {
       return this.fetchUserBookshelf(library, pageNo);
@@ -1184,7 +1199,9 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const trimmed = searchTerm.trim();
+    const resolvedQuery = resolveSavedSearchCommand(searchTerm, pageNo);
+    if (!resolvedQuery) return [];
+    const trimmed = resolvedQuery;
     if (pageNo === 1 && looksLikeExternalUrl(trimmed)) {
       const detected = detectHostFromUrl(trimmed);
       if (detected) {
@@ -1243,8 +1260,8 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       }
     }
     const params = new URLSearchParams({
-      find: searchTerm,
-      findinname: searchTerm,
+      find: resolvedQuery,
+      findinname: resolvedQuery,
       minc: '0',
       sort: '',
       tag: '',

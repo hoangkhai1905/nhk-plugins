@@ -7,6 +7,13 @@ import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
 
+import {
+  PRESET_FILTER,
+  resolvePresetOrFilters,
+  resolveSavedSearchCommand,
+  SAVED_SEARCH_SETTINGS,
+} from './presets';
+
 const SITE = 'https://www.wattpad.com';
 const API_HOSTS = ['https://api.wattpad.com', SITE];
 const PAGE_SIZE = 20;
@@ -148,7 +155,7 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.4';
+  version = '1.0.5';
 
   pluginSettings: Plugin.PluginSettings = {
     username: {
@@ -174,6 +181,7 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
         { label: 'Bilingüe (Español + English)', value: 'bilingual_es_en' },
       ],
     },
+    ...SAVED_SEARCH_SETTINGS,
   };
 
   private get translateMode(): string {
@@ -315,6 +323,7 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
   }
 
   filters = {
+    preset: PRESET_FILTER,
     source: {
       label: 'Origen de la lista',
       type: FilterTypes.Picker,
@@ -492,15 +501,24 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const source = options?.filters?.source?.value as string | undefined;
+    const resolved = resolvePresetOrFilters(
+      pageNo,
+      options?.filters,
+      options?.showLatestNovels,
+    );
+    if (resolved.kind === 'search') {
+      return this.searchNovels(resolved.query, pageNo);
+    }
+
+    const active = resolved.filters;
+    const source = active?.source?.value as string | undefined;
     if (source === 'reading-lists') {
       return this.fetchReadingListStories(pageNo);
     }
 
-    const genre = options?.filters?.genre?.value as string | undefined;
+    const genre = active?.genre?.value as string | undefined;
     const language =
-      (options?.filters?.language?.value as string | undefined) ??
-      SPANISH_LANGUAGE_ID;
+      (active?.language?.value as string | undefined) ?? SPANISH_LANGUAGE_ID;
 
     if (genre) {
       try {
@@ -633,7 +651,7 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const query = searchTerm.trim();
+    const query = resolveSavedSearchCommand(searchTerm, pageNo);
     if (!query) return [];
     const offset = Math.max(pageNo - 1, 0) * PAGE_SIZE;
     const params = new URLSearchParams({

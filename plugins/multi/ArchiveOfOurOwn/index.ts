@@ -6,6 +6,11 @@ import { CheerioAPI, load as parseHTML } from 'cheerio';
 import { Plugin } from '@/types/plugin';
 
 import filters from './filters';
+import {
+  resolvePresetOrFilters,
+  resolveSavedSearchCommand,
+  SAVED_SEARCH_SETTINGS,
+} from './presets';
 
 const SITE = 'https://archiveofourown.org';
 const REQUEST_HEADERS = {
@@ -79,7 +84,7 @@ class ArchiveOfOurOwnPlugin implements Plugin.PluginBase {
   name = 'Archive Of Our Own';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.0';
+  version = '1.0.1';
   filters = filters;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -132,6 +137,7 @@ class ArchiveOfOurOwnPlugin implements Plugin.PluginBase {
       label: 'Hiện bình luận ở cuối chương',
       type: 'Switch',
     },
+    ...SAVED_SEARCH_SETTINGS,
   };
 
   private get translateMode(): string {
@@ -311,7 +317,16 @@ class ArchiveOfOurOwnPlugin implements Plugin.PluginBase {
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const applied = options?.filters;
+    const resolved = resolvePresetOrFilters(
+      pageNo,
+      options?.filters,
+      options?.showLatestNovels,
+    );
+    if (resolved.kind === 'search') {
+      return this.searchNovels(resolved.query, pageNo);
+    }
+
+    const applied = resolved.filters;
     const source = applied?.source?.value || '';
     if (
       source === 'bookmarks' ||
@@ -410,7 +425,7 @@ class ArchiveOfOurOwnPlugin implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const query = searchTerm.trim();
+    const query = resolveSavedSearchCommand(searchTerm, pageNo);
     if (!query) return [];
 
     // Direct work URL or /works/<id>

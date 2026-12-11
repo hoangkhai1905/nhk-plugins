@@ -6,6 +6,11 @@ import { CheerioAPI, load } from 'cheerio';
 import { Plugin } from '@/types/plugin';
 
 import filters from './filters';
+import {
+  resolvePresetOrFilters,
+  resolveSavedSearchCommand,
+  SAVED_SEARCH_SETTINGS,
+} from './presets';
 
 const CLOUDFLARE_MESSAGE =
   'FanFiction.Net requires Cloudflare verification. Open the site in WebView, complete the check, and try again.';
@@ -53,7 +58,7 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
   name = 'FanFiction.Net';
   icon = 'icon.png';
   site = 'https://www.fanfiction.net';
-  version = '1.0.3';
+  version = '1.1.0';
   filters = filters;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -67,16 +72,61 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
         { label: 'Tìm theo tác giả (Authors)', value: 'author' },
       ],
     },
+    searchMatchMode: {
+      type: 'Select',
+      label: 'Độ khớp tên truyện (Search Match)',
+      value: 'smart',
+      options: [
+        {
+          label: 'Thông minh (Match Title + Xếp khớp chính xác lên đầu)',
+          value: 'smart',
+        },
+        {
+          label: 'Khớp chính xác tên truyện (Exact / Phrase Filter)',
+          value: 'exact',
+        },
+        {
+          label: 'Tìm lỏng LIKE như FFN mặc định (Any Match)',
+          value: 'all',
+        },
+      ],
+    },
+    userId: {
+      type: 'Text',
+      label: 'FFN User ID / Link Profile (Tải Favorites không cần đăng nhập)',
+      value: '',
+    },
+    cookie: {
+      type: 'Text',
+      label: 'Cookie FFN thủ công (tùy chọn khi WebView không lưu phiên)',
+      value: '',
+    },
     debugLog: {
       type: 'Switch',
       label: 'Hiện modal log debug nếu kết quả trống (Debug Modal)',
       value: true,
     },
+    ...SAVED_SEARCH_SETTINGS,
   };
 
   private get searchMode(): string {
     const val = storage.get('searchMode');
     return val === 'story' || val === 'author' ? val : 'auto';
+  }
+
+  private get searchMatchMode(): string {
+    const val = storage.get('searchMatchMode');
+    return val === 'exact' || val === 'all' ? val : 'smart';
+  }
+
+  private get userId(): string {
+    const val = storage.get('userId');
+    return typeof val === 'string' ? val.trim() : '';
+  }
+
+  private get manualCookie(): string {
+    const val = storage.get('cookie');
+    return typeof val === 'string' ? val.trim() : '';
   }
 
   private get debugLog(): boolean {
@@ -118,14 +168,18 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
       ? pathOrUrl
       : `${this.site}${this.normalizePath(pathOrUrl)}`;
 
-    const response = await fetchApi(targetUrl, {
-      headers: {
-        Accept:
-          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-        Referer: `${this.site}/`,
-      },
-    });
+    const headers: Record<string, string> = {
+      Accept:
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9',
+      Referer: `${this.site}/`,
+    };
+    const cookie = this.manualCookie;
+    if (cookie) {
+      headers.Cookie = cookie;
+    }
+
+    const response = await fetchApi(targetUrl, { headers });
     const html = await response.text();
     assertPageAccessible(response, html);
     const $ = load(html);
@@ -223,6 +277,31 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     return novels;
   }
 
+  private parseAccountStoryTable($: CheerioAPI): Plugin.NovelItem[] {
+    const fromCards = this.parseStoryList($);
+    if (fromCards.length > 0) return fromCards;
+
+    // Desktop /favorites/story.php & /alert/story.php use #gui_table1 tables
+    const novels: Plugin.NovelItem[] = [];
+    const seen = new Set<string>();
+    const links = $('#gui_table1, #content, table').length
+      ? $('#gui_table1, #content, table').find('a[href*="/s/"]')
+      : $('a[href*="/s/"]');
+
+    links.each((_, el) => {
+      const rawHref = $(el).attr('href') || '';
+      if (!/\/s\/\d+/.test(rawHref)) return;
+      const name = $(el).text().replace(/\s+/g, ' ').trim();
+      if (!name || name === '»' || name === '«' || /^\d+$/.test(name)) return;
+      const path = this.normalizePath(rawHref);
+      if (seen.has(path)) return;
+      seen.add(path);
+      novels.push({ name, path });
+    });
+
+    return novels;
+  }
+
   private async fetchAuthorStories(
     authorPathOrUrl: string,
     pageNo: number,
@@ -243,6 +322,112 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     };
   }
 
+  private async fetchProfileFavorites(
+    userInput: string,
+    pageNo: number,
+  ): Promise<{ stories: Plugin.NovelItem[]; docs: FetchedDoc[] }> {
+    const trimmed = userInput.trim();
+    if (!trimmed) {
+      throw new Error(
+        'Vui lòng nhập FFN User ID (ví dụ: 2269863 hoặc https://www.fanfiction.net/u/2269863/) vào Cài đặt plugin → FFN User ID.',
+      );
+    }
+
+    let profilePath = '';
+    const directMatch = trimmed.match(/\/u\/(\d+)/i);
+    if (directMatch) {
+      profilePath = `/u/${directMatch[1]}/`;
+    } else if (/^\d+$/.test(trimmed)) {
+      profilePath = `/u/${trimmed}/`;
+    } else {
+      const candidates = await this.lookupWriters(trimmed);
+      if (candidates.length > 0) {
+        const lower = trimmed.toLowerCase();
+        const exact = candidates.find(c => c.name.toLowerCase() === lower);
+        profilePath = (exact || candidates[0]).href;
+      }
+    }
+
+    if (!profilePath) {
+      throw new Error(
+        `Không tìm thấy profile FFN cho "${trimmed}". Hãy thử nhập trực tiếp User ID số (vd: 1234567).`,
+      );
+    }
+
+    const doc = await this.fetchDocumentWithMeta(profilePath);
+    const { $ } = doc;
+    const favs = $('.z-list.favstories').length
+      ? this.parseStoryList($, '.z-list.favstories')
+      : this.parseStoryList($);
+
+    const pageSize = 25;
+    const start = Math.max(pageNo - 1, 0) * pageSize;
+    return {
+      stories: favs.slice(start, start + pageSize),
+      docs: [doc],
+    };
+  }
+
+  private async fetchAccountSavedStories(
+    kind: 'favorites' | 'follows',
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
+    const candidates =
+      kind === 'favorites'
+        ? [
+            `${this.site}/m/f_story.php`,
+            `${this.site}/favorites/story.php`,
+            'https://m.fanfiction.net/m/f_story.php',
+          ]
+        : [
+            `${this.site}/m/a_story.php`,
+            `${this.site}/alert/story.php`,
+            'https://m.fanfiction.net/m/a_story.php',
+          ];
+
+    let lastNeedsLogin = false;
+    const docs: FetchedDoc[] = [];
+
+    for (const url of candidates) {
+      try {
+        const doc = await this.fetchDocumentWithMeta(url);
+        docs.push(doc);
+        const bodyText = doc.$.text();
+        const stories = this.parseAccountStoryTable(doc.$);
+        if (stories.length > 0) {
+          const pageSize = 25;
+          const start = Math.max(pageNo - 1, 0) * pageSize;
+          return stories.slice(start, start + pageSize);
+        }
+        if (
+          /please login|sign in|\/m\/login\.php|\/login\.php|login with/i.test(
+            bodyText,
+          )
+        ) {
+          lastNeedsLogin = true;
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('HTTP 404')) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (pageNo > 1) return [];
+
+    if (lastNeedsLogin || docs.length === 0) {
+      throw new Error(
+        'Chưa nhận được phiên đăng nhập FanFiction.Net từ WebView. ' +
+          'Mẹo: (1) Không cần đăng nhập: điền FFN User ID vào Cài đặt plugin và chọn filter "My Profile Favorites (User ID)" để tải toàn bộ Favorites công khai; ' +
+          'hoặc (2) Mở WebView đăng nhập bằng Email/Mật khẩu (tránh nút Google Sign-In hay bị Android WebView chặn), hoặc dán Cookie vào Cài đặt plugin.',
+      );
+    }
+
+    return [];
+  }
+
   private extractWriterCandidates(
     $: CheerioAPI,
   ): { href: string; name: string }[] {
@@ -259,6 +444,21 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
       candidates.push({ href: `/u/${idMatch[1]}/`, name });
     });
     return candidates;
+  }
+
+  private async lookupWriters(
+    query: string,
+  ): Promise<{ href: string; name: string }[]> {
+    for (const searchType of ['author', 'writer']) {
+      const url = new URL(`${this.site}/search/`);
+      url.searchParams.set('keywords', query);
+      url.searchParams.set('ready', '1');
+      url.searchParams.set('type', searchType);
+      const doc = await this.fetchDocumentWithMeta(url.toString());
+      const candidates = this.extractWriterCandidates(doc.$);
+      if (candidates.length > 0) return candidates;
+    }
+    return [];
   }
 
   private async resolveAuthorStories(
@@ -280,7 +480,6 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     const docs: FetchedDoc[] = [];
     let candidates: { href: string; name: string }[] = [];
 
-    // Desktop uses type=writer; Mobile FFN uses type=author
     for (const searchType of ['author', 'writer']) {
       const url = new URL(`${this.site}/search/`);
       url.searchParams.set('keywords', trimmed);
@@ -308,7 +507,17 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
       showLatestNovels,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const authorFilter = appliedFilters?.author?.value?.trim();
+    const resolved = resolvePresetOrFilters(
+      pageNo,
+      appliedFilters,
+      showLatestNovels,
+    );
+    if (resolved.kind === 'search') {
+      return this.searchNovels(resolved.query, pageNo);
+    }
+
+    const activeFilters = resolved.filters;
+    const authorFilter = activeFilters?.author?.value?.trim();
     if (authorFilter && !showLatestNovels) {
       const { stories, docs } = await this.resolveAuthorStories(
         authorFilter,
@@ -325,10 +534,10 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
       return stories;
     }
 
-    const customFandom = appliedFilters?.fandomPath?.value?.trim();
+    const customFandom = activeFilters?.fandomPath?.value?.trim();
     let basePath = customFandom
       ? this.normalizePath(customFandom)
-      : appliedFilters?.category?.value || this.filters.category.value;
+      : activeFilters?.category?.value || this.filters.category.value;
 
     if (showLatestNovels && !customFandom) {
       basePath = '/j/0/0/0/';
@@ -338,20 +547,16 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
       basePath = this.filters.category.value;
     }
 
+    if (basePath === '__profile_favorites__') {
+      const { stories } = await this.fetchProfileFavorites(this.userId, pageNo);
+      return stories;
+    }
+
     if (basePath === '/m/f_story.php' || basePath === '/m/a_story.php') {
-      if (pageNo > 1) return [];
-      const doc = await this.fetchDocumentWithMeta(basePath);
-      const bodyText = doc.$.text();
-      if (
-        /please login|sign in|\/m\/login\.php/i.test(bodyText) &&
-        !doc.bsCount &&
-        !doc.zCount
-      ) {
-        throw new Error(
-          'Bạn chưa đăng nhập FanFiction.Net. Hãy mở WebView → More → Login (/m/login.php) để đăng nhập trước.',
-        );
-      }
-      return this.parseStoryList(doc.$);
+      return this.fetchAccountSavedStories(
+        basePath === '/m/f_story.php' ? 'favorites' : 'follows',
+        pageNo,
+      );
     }
 
     if (basePath.startsWith('/j/')) {
@@ -371,10 +576,10 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     const url = new URL(`${this.site}${basePath}`);
     const srt = showLatestNovels
       ? '1'
-      : appliedFilters?.sort?.value || this.filters.sort.value;
-    const s = appliedFilters?.status?.value ?? this.filters.status.value;
-    const r = appliedFilters?.rating?.value || this.filters.rating.value;
-    const lan = appliedFilters?.language?.value ?? this.filters.language.value;
+      : activeFilters?.sort?.value || this.filters.sort.value;
+    const s = activeFilters?.status?.value ?? this.filters.status.value;
+    const r = activeFilters?.rating?.value || this.filters.rating.value;
+    const lan = activeFilters?.language?.value ?? this.filters.language.value;
 
     url.searchParams.set('srt', srt);
     url.searchParams.set('r', r);
@@ -390,28 +595,113 @@ class FanFictionNetPlugin implements Plugin.PluginBase {
     return stories;
   }
 
+  private rankAndFilterStories(
+    stories: Plugin.NovelItem[],
+    rawQuery: string,
+    strictPhrase: boolean,
+  ): Plugin.NovelItem[] {
+    const normalize = (s: string) =>
+      s.toLowerCase().replace(/\s+/g, ' ').trim();
+    const q = normalize(rawQuery);
+    if (!q) return stories;
+    const tokens = q.split(' ').filter(t => t.length > 1);
+
+    const scoreTitle = (title: string): number => {
+      const t = normalize(title);
+      if (t === q) return 100;
+      if (t.startsWith(q)) return 85;
+      if (t.includes(q)) return 70;
+      if (tokens.length > 0 && tokens.every(tok => t.includes(tok))) return 50;
+      return 10;
+    };
+
+    const scored = stories.map((story, idx) => ({
+      story,
+      idx,
+      score: scoreTitle(story.name),
+    }));
+
+    const mode = this.searchMatchMode;
+    const filtered =
+      strictPhrase || mode === 'exact'
+        ? scored.filter(item =>
+            strictPhrase ? item.score >= 70 : item.score >= 50,
+          )
+        : scored;
+
+    const pool =
+      filtered.length > 0 || strictPhrase || mode === 'exact'
+        ? filtered
+        : scored;
+
+    pool.sort((a, b) => b.score - a.score || a.idx - b.idx);
+    return pool.map(item => item.story);
+  }
+
   private async searchStories(
     query: string,
     pageNo: number,
   ): Promise<{ stories: Plugin.NovelItem[]; doc: FetchedDoc }> {
-    const url = new URL(`${this.site}/search/`);
-    url.searchParams.set('keywords', query);
-    url.searchParams.set('ready', '1');
-    url.searchParams.set('type', 'story');
-    if (pageNo > 1) {
-      url.searchParams.set('ppage', String(pageNo));
+    const quotedMatch = query.match(/^["'](.+)["']$/);
+    const cleanQuery = (quotedMatch ? quotedMatch[1] : query).trim();
+    const strictPhrase = Boolean(quotedMatch);
+    const matchMode = this.searchMatchMode;
+
+    const runFetch = async (matchParam: 'title' | 'any') => {
+      const url = new URL(`${this.site}/search/`);
+      url.searchParams.set('keywords', cleanQuery);
+      url.searchParams.set('ready', '1');
+      url.searchParams.set('type', 'story');
+      url.searchParams.set('match', matchParam);
+      if (pageNo > 1) {
+        url.searchParams.set('ppage', String(pageNo));
+      }
+      const doc = await this.fetchDocumentWithMeta(url.toString());
+      return { stories: this.parseStoryList(doc.$), doc };
+    };
+
+    if (matchMode === 'all' && !strictPhrase) {
+      return runFetch('any');
     }
 
-    const doc = await this.fetchDocumentWithMeta(url.toString());
-    return { stories: this.parseStoryList(doc.$), doc };
+    const titleRes = await runFetch('title');
+    if (titleRes.stories.length > 0 || strictPhrase || matchMode === 'exact') {
+      return {
+        stories: this.rankAndFilterStories(
+          titleRes.stories,
+          cleanQuery,
+          strictPhrase,
+        ),
+        doc: titleRes.doc,
+      };
+    }
+
+    if (pageNo === 1) {
+      const anyRes = await runFetch('any');
+      return {
+        stories: this.rankAndFilterStories(anyRes.stories, cleanQuery, false),
+        doc: anyRes.doc,
+      };
+    }
+
+    return titleRes;
   }
 
   async searchNovels(
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const query = searchTerm.trim();
+    const query = resolveSavedSearchCommand(searchTerm, pageNo);
     if (!query) return [];
+
+    const favPrefix = query.match(/^(?:fav:|favorites:)\s*(.+)$/i);
+    if (favPrefix?.[1]) {
+      const { stories } = await this.fetchProfileFavorites(
+        favPrefix[1],
+        pageNo,
+      );
+      return stories;
+    }
 
     if (/\/u\/\d+/i.test(query)) {
       const { stories, docs } = await this.resolveAuthorStories(query, pageNo);

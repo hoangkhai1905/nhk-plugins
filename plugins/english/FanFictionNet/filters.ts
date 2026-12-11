@@ -1,6 +1,9 @@
 import { Filters, FilterTypes } from '@libs/filterInputs';
 
+import { PRESET_FILTER } from './presets';
+
 export default {
+  preset: PRESET_FILTER,
   category: {
     type: FilterTypes.Picker,
     label: 'Category / Fandom',
@@ -9,8 +12,12 @@ export default {
       { label: 'Just In (All Categories)', value: '/j/0/0/0/' },
       { label: 'All New Stories', value: '/j/0/1/0/' },
       { label: 'All Updated Stories', value: '/j/0/2/0/' },
-      { label: 'My Favorites (Login required)', value: '/m/f_story.php' },
-      { label: 'My Follows (Login required)', value: '/m/a_story.php' },
+      {
+        label: '📚 My Profile Favorites (User ID — Không cần Login)',
+        value: '__profile_favorites__',
+      },
+      { label: '⭐ My Favorites (Login / Cookie)', value: '/m/f_story.php' },
+      { label: '🔔 My Follows (Login / Cookie)', value: '/m/a_story.php' },
       { label: 'Books - Harry Potter', value: '/book/Harry-Potter/' },
       {
         label: 'Books - Percy Jackson',

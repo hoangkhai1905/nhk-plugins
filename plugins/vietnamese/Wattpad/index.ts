@@ -7,6 +7,13 @@ import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
 
+import {
+  PRESET_FILTER,
+  resolvePresetOrFilters,
+  resolveSavedSearchCommand,
+  SAVED_SEARCH_SETTINGS,
+} from './presets';
+
 const SITE = 'https://www.wattpad.com';
 const API_HOSTS = ['https://api.wattpad.com', SITE];
 const PAGE_SIZE = 20;
@@ -210,7 +217,7 @@ class WattpadPlugin implements Plugin.PluginBase {
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.9';
+  version = '1.1.0';
 
   pluginSettings: Plugin.PluginSettings = {
     username: {
@@ -236,6 +243,7 @@ class WattpadPlugin implements Plugin.PluginBase {
         { label: 'Song ngữ (Tây Ban Nha + Anh)', value: 'bilingual_es_en' },
       ],
     },
+    ...SAVED_SEARCH_SETTINGS,
   };
 
   private get translateMode(): string {
@@ -376,6 +384,7 @@ class WattpadPlugin implements Plugin.PluginBase {
   }
 
   filters = {
+    preset: PRESET_FILTER,
     source: {
       label: 'Nguồn danh sách',
       type: FilterTypes.Picker,
@@ -613,14 +622,24 @@ class WattpadPlugin implements Plugin.PluginBase {
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const source = options?.filters?.source?.value as string | undefined;
+    const resolved = resolvePresetOrFilters(
+      pageNo,
+      options?.filters,
+      options?.showLatestNovels,
+    );
+    if (resolved.kind === 'search') {
+      return this.searchNovels(resolved.query, pageNo);
+    }
+
+    const active = resolved.filters;
+    const source = active?.source?.value as string | undefined;
     if (source === 'reading-lists') {
       return this.fetchReadingListStories(pageNo);
     }
 
-    const genre = options?.filters?.genre?.value as string | undefined;
+    const genre = active?.genre?.value as string | undefined;
     const language =
-      (options?.filters?.language?.value as string | undefined) ??
+      (active?.language?.value as string | undefined) ??
       String(VIETNAMESE_LANGUAGE_ID);
     if (genre) {
       return this.mapStories(
@@ -706,7 +725,7 @@ class WattpadPlugin implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const query = searchTerm.trim();
+    const query = resolveSavedSearchCommand(searchTerm, pageNo);
     if (!query) return [];
     const response = await this.fetchJson(this.getSearchUrl(pageNo, query));
     return this.mapStories(getStories(response));

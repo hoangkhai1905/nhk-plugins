@@ -6,6 +6,11 @@ import { load as loadCheerio } from 'cheerio';
 import { Plugin } from '@/types/plugin';
 
 import filters from './filters';
+import {
+  resolvePresetOrFilters,
+  resolveSavedSearchCommand,
+  SAVED_SEARCH_SETTINGS,
+} from './presets';
 
 const SITE = 'https://novest.me';
 
@@ -142,7 +147,7 @@ class NovestPlugin implements Plugin.PluginBase {
   name = 'Novest';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.0';
+  version = '1.0.1';
   filters = filters;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -156,6 +161,7 @@ class NovestPlugin implements Plugin.PluginBase {
       label: 'Hiển thị bình luận ở cuối chương (khi đang đọc)',
       type: 'Switch',
     },
+    ...SAVED_SEARCH_SETTINGS,
   };
 
   private get showRatingInSummary(): boolean {
@@ -223,10 +229,20 @@ class NovestPlugin implements Plugin.PluginBase {
   async popularNovels(
     pageNo: number,
     {
-      filters: activeFilters,
+      filters: rawFilters,
       showLatestNovels,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    const resolved = resolvePresetOrFilters(
+      pageNo,
+      rawFilters,
+      showLatestNovels,
+    );
+    if (resolved.kind === 'search') {
+      return this.searchNovels(resolved.query, pageNo);
+    }
+
+    const activeFilters = resolved.filters;
     if (activeFilters?.source?.value === 'library') {
       return this.fetchLibrary(pageNo);
     }
@@ -264,7 +280,7 @@ class NovestPlugin implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const q = searchTerm.trim();
+    const q = resolveSavedSearchCommand(searchTerm, pageNo);
     if (!q) return [];
     const params = new URLSearchParams({
       q,

@@ -7,6 +7,11 @@ import { Plugin } from '@/types/plugin';
 
 import filters from './filters';
 import {
+  resolvePresetOrFilters,
+  resolveSavedSearchCommand,
+  SAVED_SEARCH_SETTINGS,
+} from './presets';
+import {
   decodeProtectedContent,
   escapeHtml,
   parseDmyToIso,
@@ -49,7 +54,7 @@ class DocLNPlugin implements Plugin.PluginBase {
   name = 'DocLN';
   icon = 'icon.png';
   site = 'https://docln.sbs';
-  version = '1.0.3';
+  version = '1.0.4';
   filters = filters;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -69,6 +74,7 @@ class DocLNPlugin implements Plugin.PluginBase {
       label: 'Hiển thị đánh giá & bình luận nổi bật trong mô tả',
       type: 'Switch',
     },
+    ...SAVED_SEARCH_SETTINGS,
   };
 
   imageRequestInit: Plugin.ImageRequestInit = {
@@ -247,10 +253,20 @@ class DocLNPlugin implements Plugin.PluginBase {
   async popularNovels(
     pageNo: number,
     {
-      filters: appliedFilters,
+      filters: rawFilters,
       showLatestNovels,
     }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    const resolved = resolvePresetOrFilters(
+      pageNo,
+      rawFilters,
+      showLatestNovels,
+    );
+    if (resolved.kind === 'search') {
+      return this.searchNovels(resolved.query, pageNo);
+    }
+
+    const appliedFilters = resolved.filters;
     const bookshelf =
       appliedFilters?.bookshelf?.value ?? this.filters.bookshelf.value;
     if (bookshelf === 'ke-sach') {
@@ -296,7 +312,7 @@ class DocLNPlugin implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const keyword = searchTerm.trim();
+    const keyword = resolveSavedSearchCommand(searchTerm, pageNo);
     if (!keyword) return [];
 
     const url = new URL(`${this.site}/tim-kiem`);

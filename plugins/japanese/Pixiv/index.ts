@@ -5,6 +5,13 @@ import { storage } from '@libs/storage';
 
 import { Plugin } from '@/types/plugin';
 
+import {
+  PRESET_FILTER,
+  resolvePresetOrFilters,
+  resolveSavedSearchCommand,
+  SAVED_SEARCH_SETTINGS,
+} from './presets';
+
 function encodeHtmlEntities(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -19,7 +26,7 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
   name = 'Pixiv Novel';
   icon = 'icon.png';
   site = 'https://www.pixiv.net';
-  version = '1.1.4';
+  version = '1.1.5';
 
   pluginSettings: Plugin.PluginSettings = {
     translateMode: {
@@ -33,6 +40,7 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
         { label: 'Song ngữ (Nhật - Việt)', value: 'bilingual_vi' },
       ],
     },
+    ...SAVED_SEARCH_SETTINGS,
   };
 
   private get translateMode(): string {
@@ -256,7 +264,17 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
     pageNo: number,
     options: Plugin.PopularNovelsOptions<Filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const source = (options.filters?.source?.value as string) || '';
+    const resolved = resolvePresetOrFilters(
+      pageNo,
+      options.filters,
+      options.showLatestNovels,
+    );
+    if (resolved.kind === 'search') {
+      return this.searchNovels(resolved.query, pageNo);
+    }
+    const activeFilters = resolved.filters;
+
+    const source = (activeFilters?.source?.value as string) || '';
     if (source === 'bookmarks_public' || source === 'bookmarks_private') {
       return this.fetchUserBookmarks(
         pageNo,
@@ -266,8 +284,8 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
 
     if (pageNo > 1) return [];
 
-    const mode = (options.filters?.mode?.value as string) || 'safe';
-    const genre = (options.filters?.genre?.value as string) || 'all';
+    const mode = (activeFilters?.mode?.value as string) || 'safe';
+    const genre = (activeFilters?.genre?.value as string) || 'all';
     if (
       (mode == 'safe' && (genre == 'male' || genre == 'female')) ||
       (mode == 'r18' && (genre == 'all' || genre == 'for_kids'))
@@ -497,7 +515,9 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const encodedTerm = encodeURIComponent(searchTerm);
+    const resolved = resolveSavedSearchCommand(searchTerm, pageNo);
+    if (!resolved) return [];
+    const encodedTerm = encodeURIComponent(resolved);
     const url = `${this.site}/ajax/search/novels/${encodedTerm}?word=${encodedTerm}&order=date_d&mode=all&p=${pageNo}&s_mode=s_tag&lang=en`;
 
     const body = await this.fetchJson(url);
@@ -541,6 +561,7 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
   get filters(): Filters {
     const getLabel = (jp: string, en: string) => `${jp} (${en})`;
     return {
+      preset: PRESET_FILTER,
       source: {
         type: FilterTypes.Picker,
         label: getLabel('表示内容', 'Source'),
