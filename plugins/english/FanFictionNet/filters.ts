@@ -7,6 +7,10 @@ export default {
     value: '/book/Harry-Potter/',
     options: [
       { label: 'Just In (All Categories)', value: '/j/0/0/0/' },
+      { label: 'All New Stories', value: '/j/0/1/0/' },
+      { label: 'All Updated Stories', value: '/j/0/2/0/' },
+      { label: 'My Favorites (Login required)', value: '/m/f_story.php' },
+      { label: 'My Follows (Login required)', value: '/m/a_story.php' },
       { label: 'Books - Harry Potter', value: '/book/Harry-Potter/' },
       {
         label: 'Books - Percy Jackson',
