@@ -210,7 +210,7 @@ class WattpadPlugin implements Plugin.PluginBase {
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.8';
+  version = '1.0.9';
 
   pluginSettings: Plugin.PluginSettings = {
     username: {
@@ -224,7 +224,156 @@ class WattpadPlugin implements Plugin.PluginBase {
       label: 'Hiện lượt xem, bình chọn & bình luận trong tóm tắt',
       type: 'Switch',
     },
+    translateMode: {
+      type: 'Select',
+      label: 'Dịch chương (Google Translate)',
+      value: 'off',
+      options: [
+        { label: 'Tắt (Bản gốc)', value: 'off' },
+        { label: 'Tây Ban Nha → Tiếng Anh', value: 'es_en' },
+        { label: 'Tự động → Tiếng Anh', value: 'auto_en' },
+        { label: 'Tây Ban Nha → Tiếng Việt', value: 'es_vi' },
+        { label: 'Song ngữ (Tây Ban Nha + Anh)', value: 'bilingual_es_en' },
+      ],
+    },
   };
+
+  private get translateMode(): string {
+    const val = storage.get('translateMode');
+    return typeof val === 'string' && val ? val : 'off';
+  }
+
+  private async requestTranslation(
+    text: string,
+    sl: string,
+    tl: string,
+  ): Promise<string | null> {
+    const url =
+      `https://translate.googleapis.com/translate_a/single?client=gtx` +
+      `&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
+    try {
+      const res = await fetchApi(url, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+          Accept: 'application/json',
+        },
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as unknown;
+      if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+      return (data[0] as unknown[])
+        .map(seg =>
+          Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : '',
+        )
+        .join('');
+    } catch {
+      return null;
+    }
+  }
+
+  private async translateLines(
+    lines: string[],
+    sl: string,
+    tl: string,
+  ): Promise<string[]> {
+    const joined = lines.join('\n');
+    const translated = await this.requestTranslation(joined, sl, tl);
+    if (translated != null) {
+      const split = translated.split('\n');
+      if (split.length === lines.length) {
+        return split.map(s => s.trim());
+      }
+      if (lines.length === 1) {
+        return [translated.trim()];
+      }
+    }
+
+    return Promise.all(
+      lines.map(async line => {
+        const single = await this.requestTranslation(line, sl, tl);
+        return single != null ? single.trim() : line;
+      }),
+    );
+  }
+
+  private async translateChapterHtml(
+    html: string,
+    mode: string,
+  ): Promise<string> {
+    const config =
+      mode === 'es_en'
+        ? { sl: 'es', tl: 'en', bilingual: false }
+        : mode === 'auto_en'
+          ? { sl: 'auto', tl: 'en', bilingual: false }
+          : mode === 'es_vi'
+            ? { sl: 'es', tl: 'vi', bilingual: false }
+            : mode === 'bilingual_es_en'
+              ? { sl: 'es', tl: 'en', bilingual: true }
+              : null;
+    if (!config) return html;
+
+    const $ = loadCheerio(html, null, false);
+    const items: { el: ReturnType<typeof $>; text: string }[] = [];
+
+    $('p, h1, h2, h3, h4, h5, h6, li, blockquote').each((_, node) => {
+      const el = $(node);
+      if (
+        el.find('p, h1, h2, h3, h4, h5, h6, li, blockquote, img').length > 0
+      ) {
+        return;
+      }
+      const text = el.text().replace(/\s+/g, ' ').trim();
+      if (!text || !/[A-Za-zÀ-ÿ0-9\u0400-\uFFFF]/.test(text)) return;
+      items.push({ el, text });
+    });
+
+    if (items.length === 0) return html;
+
+    const chunks: (typeof items)[] = [];
+    let current: typeof items = [];
+    let curLen = 0;
+
+    for (const item of items) {
+      if (current.length > 0 && curLen + item.text.length + 1 > 900) {
+        chunks.push(current);
+        current = [];
+        curLen = 0;
+      }
+      current.push(item);
+      curLen += item.text.length + 1;
+    }
+    if (current.length > 0) chunks.push(current);
+
+    for (let i = 0; i < chunks.length; i += 3) {
+      const batch = chunks.slice(i, i + 3);
+      const translatedBatch = await Promise.all(
+        batch.map(chunk =>
+          this.translateLines(
+            chunk.map(c => c.text),
+            config.sl,
+            config.tl,
+          ),
+        ),
+      );
+      for (let b = 0; b < batch.length; b++) {
+        const chunk = batch[b];
+        const translated = translatedBatch[b];
+        for (let k = 0; k < chunk.length; k++) {
+          const out = translated[k];
+          if (!out || out === chunk[k].text) continue;
+          if (config.bilingual) {
+            const em = $('<em></em>').text(out);
+            chunk[k].el.append('<br/>').append(em);
+          } else {
+            chunk[k].el.text(out);
+          }
+        }
+      }
+    }
+
+    return $.html();
+  }
 
   filters = {
     source: {
@@ -545,7 +694,12 @@ class WattpadPlugin implements Plugin.PluginBase {
         `Wattpad chapter request failed: HTTP ${response.status}`,
       );
     }
-    return response.text();
+    const html = await response.text();
+    const mode = this.translateMode;
+    if (mode !== 'off') {
+      return this.translateChapterHtml(html, mode);
+    }
+    return html;
   }
 
   async searchNovels(
