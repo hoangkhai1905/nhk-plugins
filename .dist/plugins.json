@@ -1,0 +1,494 @@
+[
+	{
+		"id": "ciweimao.com",
+		"name": "Ciweimao",
+		"site": "https://www.ciweimao.com",
+		"lang": "中文, 汉语, 漢語",
+		"version": "1.0.5",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/chinese/Ciweimao.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/ciweimao.com/icon.svg"
+	},
+	{
+		"id": "faloo.com",
+		"name": "Faloo",
+		"site": "https://www.faloo.com",
+		"lang": "中文, 汉语, 漢語",
+		"version": "1.0.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/chinese/Faloo.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/faloo.com/icon.png"
+	},
+	{
+		"id": "fanqienovel.com",
+		"name": "Fanqie",
+		"site": "https://fanqienovel.com",
+		"lang": "中文, 汉语, 漢語",
+		"version": "1.0.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/chinese/Fanqie.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/fanqienovel.com/icon.png"
+	},
+	{
+		"id": "qidian.com",
+		"name": "Qidian",
+		"site": "https://www.qidian.com",
+		"lang": "中文, 汉语, 漢語",
+		"version": "1.0.3",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/chinese/Qidian.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/qidian.com/icon.svg"
+	},
+	{
+		"id": "cosplaytele",
+		"name": "CosplayTele",
+		"site": "https://cosplaytele.com",
+		"lang": "English",
+		"version": "1.1.3",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/english/CosplayTele.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/cosplaytele/icon.png",
+		"customJS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/cosplaytele/custom.js",
+		"customCSS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/cosplaytele/custom.css"
+	},
+	{
+		"id": "fanfiction.net",
+		"name": "FanFiction.Net",
+		"site": "https://www.fanfiction.net",
+		"lang": "English",
+		"version": "1.1.0",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/english/FanFictionNet.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/fanfiction.net/icon.png"
+	},
+	{
+		"id": "fenrirealm",
+		"name": "Fenrir Realm",
+		"site": "https://fenrirealm.com/",
+		"lang": "English",
+		"version": "1.0.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/english/FenrirRealm.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/fenrirealm/icon.png",
+		"customJS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/fenrirealm/reader.js",
+		"customCSS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/fenrirealm/reader.css"
+	},
+	{
+		"id": "kdtnovels",
+		"name": "KDT Novels",
+		"site": "https://kdtnovels.net/",
+		"lang": "English",
+		"version": "1.0.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/english/KDTNovels.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/kdtnovels/icon.png",
+		"customJS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/kdtnovels/reader.js",
+		"customCSS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/kdtnovels/reader.css"
+	},
+	{
+		"id": "wattpad.en",
+		"name": "Wattpad",
+		"site": "https://www.wattpad.com",
+		"lang": "English",
+		"version": "1.0.5",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/english/Wattpad.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/wattpad.en/icon.png"
+	},
+	{
+		"id": "noc.syosetu",
+		"name": "NocSyosetu",
+		"site": "https://noc.syosetu.com",
+		"lang": "日本語",
+		"version": "1.2.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/japanese/NocSyosetu.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/noc.syosetu/icon.png"
+	},
+	{
+		"id": "pixiv.novel",
+		"name": "Pixiv Novel",
+		"site": "https://www.pixiv.net",
+		"lang": "日本語",
+		"version": "1.1.5",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/japanese/Pixiv.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/pixiv.novel/icon.png"
+	},
+	{
+		"id": "newtoki.novel",
+		"name": "Newtoki",
+		"site": "https://toki34.com",
+		"lang": "조선말, 한국어",
+		"version": "1.1.3",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/korean/Newtoki.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/newtoki.novel/icon.png"
+	},
+	{
+		"id": "wattpad.es",
+		"name": "Wattpad",
+		"site": "https://www.wattpad.com",
+		"lang": "Español",
+		"version": "1.0.5",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/spanish/Wattpad.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/wattpad.es/icon.png"
+	},
+	{
+		"id": "akaytruyen.com",
+		"name": "AkayTruyen",
+		"site": "https://akaytruyen.com",
+		"lang": "Tiếng Việt",
+		"version": "1.0.6",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/AkayTruyen.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/akaytruyen.com/favicon.png"
+	},
+	{
+		"id": "apptruyenchu.app",
+		"name": "App Truyện Chữ",
+		"site": "https://apptruyenchu.app",
+		"lang": "Tiếng Việt",
+		"version": "1.1.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/AppTruyenChu.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/apptruyenchu.app/icon.png"
+	},
+	{
+		"id": "docln.sbs",
+		"name": "DocLN",
+		"site": "https://docln.sbs",
+		"lang": "Tiếng Việt",
+		"version": "1.0.4",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/DocLN.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/docln.sbs/icon.png"
+	},
+	{
+		"id": "doctruyen14",
+		"name": "DocTruyen14",
+		"site": "https://doctruyen14.net",
+		"lang": "Tiếng Việt",
+		"version": "1.0.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/DocTruyen14.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/doctruyen14/icon.png"
+	},
+	{
+		"id": "doctruyenln",
+		"name": "DocTruyenLN",
+		"site": "https://quykiep.com",
+		"lang": "Tiếng Việt",
+		"version": "1.0.9",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/DocTruyenLN.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/doctruyenln/icon.png"
+	},
+	{
+		"id": "jukanovel",
+		"name": "JukaNovel",
+		"site": "https://sangtacviet.online",
+		"lang": "Tiếng Việt",
+		"version": "1.1.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/JukaNovel.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/jukanovel/icon.png"
+	},
+	{
+		"id": "khotruyen",
+		"name": "KhoTruyen",
+		"site": "https://khotruyen.site",
+		"lang": "Tiếng Việt",
+		"version": "1.0.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/KhoTruyen.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/khotruyen/icon.png"
+	},
+	{
+		"id": "khotruyenchu",
+		"name": "Khotruyenchu",
+		"site": "https://khotruyenchu.fun",
+		"lang": "Tiếng Việt",
+		"version": "1.0.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/Khotruyenchu.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/khotruyenchu/icon.png"
+	},
+	{
+		"id": "lmvn.com",
+		"name": "LMVN",
+		"site": "https://lmvn.com/truyen",
+		"lang": "Tiếng Việt",
+		"version": "1.1.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/LMVN.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/lmvn.com/icon.png"
+	},
+	{
+		"id": "lnkuro",
+		"name": "LNKuro",
+		"site": "https://lnkuro.top",
+		"lang": "Tiếng Việt",
+		"version": "1.1.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/LNKuro.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/lnkuro/icon.png"
+	},
+	{
+		"id": "luvevaland.co",
+		"name": "Luvevaland",
+		"site": "https://luvevalandn1.co",
+		"lang": "Tiếng Việt",
+		"version": "1.0.9",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/Luvevaland.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/luvevaland.co/icon.png"
+	},
+	{
+		"id": "metruyencv",
+		"name": "MeTruyenCV",
+		"site": "https://metruyencv.com",
+		"lang": "Tiếng Việt",
+		"version": "1.0.10",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/MeTruyenCV.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/metruyencv/icon.png"
+	},
+	{
+		"id": "metruyenhot.me",
+		"name": "Mê Truyện Hot",
+		"site": "https://metruyenhot.me",
+		"lang": "Tiếng Việt",
+		"version": "1.1.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/MeTruyenHot.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/metruyenhot.me/icon.png"
+	},
+	{
+		"id": "metruyenhotvn",
+		"name": "Mê Truyện Hot VN",
+		"site": "https://metruyenhot.fit",
+		"lang": "Tiếng Việt",
+		"version": "1.0.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/MeTruyenHotVN.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/metruyenhotvn/icon.png"
+	},
+	{
+		"id": "moetruyen.novel",
+		"name": "Moetruyen Novel",
+		"site": "https://moetruyen.net",
+		"lang": "Tiếng Việt",
+		"version": "1.0.7",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/MoetruyenNovel.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/moetruyen.novel/icon.png"
+	},
+	{
+		"id": "mottruyen.com.vn",
+		"name": "Mọt Truyện",
+		"site": "https://mottruyen.app",
+		"lang": "Tiếng Việt",
+		"version": "1.0.8",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/MotTruyen.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/mottruyen.com.vn/icon.png"
+	},
+	{
+		"id": "novest.me",
+		"name": "Novest",
+		"site": "https://novest.me",
+		"lang": "Tiếng Việt",
+		"version": "1.0.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/Novest.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/novest.me/icon.png"
+	},
+	{
+		"id": "nubeetruyen",
+		"name": "Nubee Truyện",
+		"site": "https://nubeetruyen.com",
+		"lang": "Tiếng Việt",
+		"version": "1.0.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/NubeeTruyen.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/nubeetruyen/icon.png"
+	},
+	{
+		"id": "sangtacviet",
+		"name": "Sáng Tác Việt",
+		"site": "https://sangtacviet.app",
+		"lang": "Tiếng Việt",
+		"version": "1.1.7",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/SangTacViet.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/sangtacviet/icon.png",
+		"customJS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/sangtacviet/custom.js"
+	},
+	{
+		"id": "sottruyen.com",
+		"name": "Sọt Truyện",
+		"site": "https://sottruyen.com",
+		"lang": "Tiếng Việt",
+		"version": "1.1.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/SotTruyen.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/sottruyen.com/icon.png"
+	},
+	{
+		"id": "storya.click",
+		"name": "Storya",
+		"site": "https://storya.click",
+		"lang": "Tiếng Việt",
+		"version": "1.1.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/Storya.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/storya.click/icon.png"
+	},
+	{
+		"id": "tieuthuyetmang.com",
+		"name": "Tiểu Thuyết Mạng",
+		"site": "https://tieuthuyetmang.com",
+		"lang": "Tiếng Việt",
+		"version": "1.1.4",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/TieuThuyetMang.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/tieuthuyetmang.com/icon.png"
+	},
+	{
+		"id": "tomatomtl",
+		"name": "TomatoMTL",
+		"site": "https://tomatomtl.com",
+		"lang": "Tiếng Việt",
+		"version": "1.1.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/TomatoMTL.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/tomatomtl/icon.png"
+	},
+	{
+		"id": "truyen4u.com",
+		"name": "Truyen4U",
+		"site": "https://truyen4u.com",
+		"lang": "Tiếng Việt",
+		"version": "1.1.3",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/Truyen4U.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyen4u.com/icon.png"
+	},
+	{
+		"id": "truyenc.com",
+		"name": "Truyện C",
+		"site": "https://truyenc.com",
+		"lang": "Tiếng Việt",
+		"version": "1.0.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/TruyenC.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyenc.com/icon.png"
+	},
+	{
+		"id": "truyencv.io",
+		"name": "TruyenCV",
+		"site": "https://truyencv.io",
+		"lang": "Tiếng Việt",
+		"version": "1.0.5",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/TruyenCV.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyencv.io/icon.png"
+	},
+	{
+		"id": "truyendich.space",
+		"name": "Truyện Dịch AI",
+		"site": "https://truyendich.me",
+		"lang": "Tiếng Việt",
+		"version": "1.1.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/TruyenDich.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyendich.space/icon.webp"
+	},
+	{
+		"id": "truyenfull",
+		"name": "Truyện Full",
+		"site": "https://truyenfull.live",
+		"lang": "Tiếng Việt",
+		"version": "1.0.7",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/TruyenFull.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyenfull/icon.png"
+	},
+	{
+		"id": "truyenfullmoi.net",
+		"name": "Truyện Full Mới (Truyện Hay TQ)",
+		"site": "https://truyenhaytq.com",
+		"lang": "Tiếng Việt",
+		"version": "1.1.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/TruyenFullMoi.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyenfullmoi.net/icon.png"
+	},
+	{
+		"id": "truyenkira.vn",
+		"name": "TruyenKira",
+		"site": "https://truyenkira.net",
+		"lang": "Tiếng Việt",
+		"version": "1.0.4",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/TruyenKira.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyenkira.vn/icon.png",
+		"customJS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyenkira.vn/index.js",
+		"customCSS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/truyenkira.vn/style.css"
+	},
+	{
+		"id": "twkan.com",
+		"name": "Twkan",
+		"site": "https://twkan.com",
+		"lang": "Tiếng Việt",
+		"version": "1.0.3",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/Twkan.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/twkan.com/icon.png"
+	},
+	{
+		"id": "valvrareteam",
+		"name": "Valvrareteam",
+		"site": "https://valvrareteam.net",
+		"lang": "Tiếng Việt",
+		"version": "1.0.16",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/Valvrareteam.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/valvrareteam/icon.png"
+	},
+	{
+		"id": "vivutruyen.com",
+		"name": "ViVu Truyện",
+		"site": "https://vivutruyen.com",
+		"lang": "Tiếng Việt",
+		"version": "1.1.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/ViVuTruyen.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/vivutruyen.com/icon.png"
+	},
+	{
+		"id": "wattpad",
+		"name": "Wattpad",
+		"site": "https://www.wattpad.com",
+		"lang": "Tiếng Việt",
+		"version": "1.1.0",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/Wattpad.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/wattpad/icon.png"
+	},
+	{
+		"id": "webnovel.vn",
+		"name": "WebNovel.vn",
+		"site": "https://webnovel.vn",
+		"lang": "Tiếng Việt",
+		"version": "1.1.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/WebNovelVN.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/webnovel.vn/icon.png"
+	},
+	{
+		"id": "yurineko.vn",
+		"name": "YuriNeko",
+		"site": "https://yurinekoz.com",
+		"lang": "Tiếng Việt",
+		"version": "1.0.4",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/YuriNeko.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/yurineko.vn/icon.png",
+		"customJS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/yurineko.vn/custom.js",
+		"customCSS": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/yurineko.vn/style.css"
+	},
+	{
+		"id": "zuminovel",
+		"name": "ZumiNovel",
+		"site": "https://zuminovel.com",
+		"lang": "Tiếng Việt",
+		"version": "1.1.4",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/vietnamese/ZumiNovel.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/zuminovel/icon.png"
+	},
+	{
+		"id": "archiveofourown",
+		"name": "Archive Of Our Own",
+		"site": "https://archiveofourown.org",
+		"lang": "Multi",
+		"version": "1.0.1",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/multi/ArchiveOfOurOwn.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/archiveofourown/icon.png"
+	},
+	{
+		"id": "google.drive",
+		"name": "Google Drive",
+		"site": "https://drive.google.com",
+		"lang": "Multi",
+		"version": "1.0.0",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/multi/GoogleDrive.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/google.drive/icon.png"
+	},
+	{
+		"id": "yuneko.m3uplayer",
+		"name": "M3U Player",
+		"site": "referer",
+		"lang": "Multi",
+		"version": "1.1.2",
+		"url": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/.js/src/plugins/multi/M3UPlayer.js",
+		"iconUrl": "https://raw.githubusercontent.com/hoangkhai1905/nhk-plugins/nekori/v1.0.0/public/static/src/yuneko.m3uplayer/icon.png",
+		"contentWarning": 0,
+		"contentType": "video",
+		"isNekoriPlugin": true,
+		"minApiVersion": 2
+	}
+]
