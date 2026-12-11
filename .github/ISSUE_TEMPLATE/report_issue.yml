@@ -64,6 +64,7 @@ body:
         - "Tiếng Việt: YuriNeko"
         - "Tiếng Việt: ZumiNovel"
         - "Multi: Archive Of Our Own"
+        - "Multi: Google Drive"
         - "Multi: M3U Player"
     validations:
       required: true
