@@ -1,6 +1,7 @@
 import { fetchApi } from '@libs/fetch';
 import { type Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 import { load } from 'cheerio';
 
 import type { Plugin } from '@/types/plugin';
@@ -37,12 +38,55 @@ type Book = {
   image?: string;
 };
 
+const MIRROR_URLS = [
+  'https://truyendich.me',
+  'https://truyendich.store',
+  'https://truyendich.space',
+  'https://truyendich.ai',
+  'https://truyendich.us',
+];
+
 class TruyenDichPlugin implements Plugin.PagePlugin {
   id = 'truyendich.space';
   name = 'Truyện Dịch AI';
   icon = 'icon.webp';
-  site = 'https://truyendich.space';
-  version = '1.1.1';
+  private activeOrigin: string | null = null;
+
+  get site(): string {
+    return this.selectedDomain;
+  }
+
+  private get currentSite(): string {
+    return this.activeOrigin || this.site;
+  }
+
+  version = '1.1.2';
+
+  pluginSettings: Plugin.PluginSettings = {
+    selectedDomain: {
+      type: 'Select',
+      label: 'Tên miền ưu tiên',
+      value: MIRROR_URLS[0],
+      options: MIRROR_URLS.map(u => ({
+        label: u.replace(/^https?:\/\//, ''),
+        value: u,
+      })),
+    },
+  };
+
+  private get selectedDomain(): string {
+    const val = storage.get('selectedDomain');
+    return typeof val === 'string' && MIRROR_URLS.includes(val)
+      ? val
+      : MIRROR_URLS[0];
+  }
+
+  private getCandidateOrigins(): string[] {
+    const ordered = [this.activeOrigin, this.site, ...MIRROR_URLS].filter(
+      (v): v is string => Boolean(v),
+    );
+    return [...new Set(ordered)];
+  }
   filters = {
     category: {
       label: 'Danh mục',
@@ -64,12 +108,40 @@ class TruyenDichPlugin implements Plugin.PagePlugin {
   } satisfies Filters;
 
   private async page(path: string, list = false) {
-    const url = this.resolveUrl(path);
-    const response = checkResponse(await fetchApi(url), list);
-    if (response.status === 404) return load('');
-    const html = await response.text();
-    assertNoChallenge(html);
-    return load(html);
+    const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    let lastError: unknown;
+    let lastResponse: Response | null = null;
+
+    for (const origin of this.getCandidateOrigins()) {
+      try {
+        const response = await fetchApi(`${origin}${cleanPath}`);
+        if (response.status === 0 || response.status >= 520) {
+          lastResponse = response;
+          continue;
+        }
+        this.activeOrigin = origin;
+        const checked = checkResponse(response, list);
+        if (checked.status === 404) return load('');
+        const html = await checked.text();
+        assertNoChallenge(html);
+        return load(html);
+      } catch (err) {
+        if (
+          err instanceof Error &&
+          (/HTTP \d+/.test(err.message) || /Cloudflare/.test(err.message))
+        ) {
+          throw err;
+        }
+        lastError = err;
+      }
+    }
+
+    if (lastResponse) {
+      checkResponse(lastResponse, list);
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('TruyenDich network error');
   }
 
   private async list(path: string): Promise<Plugin.NovelItem[]> {
@@ -85,7 +157,7 @@ class TruyenDichPlugin implements Plugin.PagePlugin {
       .find('a[href^="/doc-truyen/"]')
       .each((_, el) => {
         const a = $(el);
-        const path = new URL(a.attr('href')!, this.site).pathname;
+        const path = new URL(a.attr('href')!, this.currentSite).pathname;
         if (!/^\/doc-truyen\/[^/]+$/.test(path)) return;
         const img = a.find('img').first();
         const name = (
@@ -98,7 +170,7 @@ class TruyenDichPlugin implements Plugin.PagePlugin {
         novels.set(path, {
           path,
           name,
-          cover: src ? new URL(src, this.site).href : undefined,
+          cover: src ? new URL(src, this.currentSite).href : undefined,
         });
       });
     return [...novels.values()];
@@ -137,9 +209,8 @@ class TruyenDichPlugin implements Plugin.PagePlugin {
     const chapters = new Map<string, Plugin.ChapterItem>();
     section.find('a[href]').each((_, el) => {
       const a = $(el);
-      const url = new URL(a.attr('href')!, this.site);
+      const url = new URL(a.attr('href')!, this.currentSite);
       if (
-        url.origin !== this.site ||
         !url.pathname.startsWith(`${path}/`) ||
         !/\/chuong-\d+$/.test(url.pathname)
       )
@@ -207,7 +278,7 @@ class TruyenDichPlugin implements Plugin.PagePlugin {
         $('main div.prose').first().text().trim() ||
         book?.description ||
         undefined,
-      cover: cover ? new URL(cover, this.site).href : undefined,
+      cover: cover ? new URL(cover, this.currentSite).href : undefined,
       genres: [...new Set(genres)].filter(Boolean).join(',') || undefined,
       status: /hoàn thành|hoàn tất/i.test(state)
         ? NovelStatus.Completed
@@ -236,7 +307,7 @@ class TruyenDichPlugin implements Plugin.PagePlugin {
   }
 
   resolveUrl(path: string): string {
-    return this.site + path;
+    return `${this.currentSite}${path.startsWith('/') ? path : `/${path}`}`;
   }
 }
 

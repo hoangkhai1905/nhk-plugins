@@ -1,4 +1,4 @@
-import { fetchApi, fetchText } from '@libs/fetch';
+import { fetchApi } from '@libs/fetch';
 import type { Filters } from '@libs/filterInputs';
 import { FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
@@ -8,6 +8,7 @@ import { load as loadCheerio } from 'cheerio';
 import { Plugin } from '@/types/plugin';
 
 const SITE = 'https://www.wattpad.com';
+const API_HOSTS = ['https://api.wattpad.com', SITE];
 const PAGE_SIZE = 20;
 const VIETNAMESE_LANGUAGE_ID = 19;
 const VIETNAMESE_UNIQUE_CHARACTERS = /[ăâđôơư]/i;
@@ -209,7 +210,7 @@ class WattpadPlugin implements Plugin.PluginBase {
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.7';
+  version = '1.0.8';
 
   pluginSettings: Plugin.PluginSettings = {
     username: {
@@ -252,8 +253,42 @@ class WattpadPlugin implements Plugin.PluginBase {
     },
   } satisfies Filters;
 
-  private async fetchJson(url: string): Promise<unknown> {
-    const response = await fetchApi(url);
+  private toPathAndQuery(pathOrUrl: string): string {
+    if (pathOrUrl.startsWith('/')) return pathOrUrl;
+    try {
+      const u = new URL(pathOrUrl, SITE);
+      return `${u.pathname}${u.search}`;
+    } catch {
+      return `/${pathOrUrl}`;
+    }
+  }
+
+  private async fetchWithFailover(pathOrUrl: string): Promise<Response> {
+    const rel = this.toPathAndQuery(pathOrUrl);
+    let lastError: unknown;
+    let lastResponse: Response | null = null;
+
+    for (const host of API_HOSTS) {
+      try {
+        const res = await fetchApi(`${host}${rel}`);
+        if (res.status === 0 || res.status >= 520) {
+          lastResponse = res;
+          continue;
+        }
+        return res;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    if (lastResponse) return lastResponse;
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Wattpad network request failed');
+  }
+
+  private async fetchJson(pathOrUrl: string): Promise<unknown> {
+    const response = await this.fetchWithFailover(pathOrUrl);
     if (!response.ok)
       throw new Error(`Wattpad request failed: HTTP ${response.status}`);
     return response.json();
@@ -266,7 +301,7 @@ class WattpadPlugin implements Plugin.PluginBase {
       limit: String(PAGE_SIZE),
     });
     if (language) params.set('language', language);
-    return `${SITE}/api/v3/stories?${params.toString()}`;
+    return `/api/v3/stories?${params.toString()}`;
   }
 
   private getSearchUrl(pageNo: number, searchTerm: string): string {
@@ -277,7 +312,7 @@ class WattpadPlugin implements Plugin.PluginBase {
       limit: String(PAGE_SIZE),
       offset: String(offset),
     });
-    return `${SITE}/v4/search/stories?${params.toString()}`;
+    return `/v4/search/stories?${params.toString()}`;
   }
 
   private getBrowseUrl(pageNo: number, genre: string): string {
@@ -289,9 +324,30 @@ class WattpadPlugin implements Plugin.PluginBase {
   private async fetchBrowseStories(
     pageNo: number,
     genre: string,
+    language?: string,
   ): Promise<WattpadStory[]> {
-    const html = await fetchText(this.getBrowseUrl(pageNo, genre));
-    return parseBrowseStories(html);
+    try {
+      const offset = Math.max(pageNo - 1, 0) * PAGE_SIZE;
+      const params = new URLSearchParams({
+        fields: 'stories(id,title,cover,description,tags,language,user)',
+        tag: genre,
+        limit: String(PAGE_SIZE),
+        offset: String(offset),
+      });
+      if (language) params.set('language', language);
+      const stories = getStories(
+        await this.fetchJson(`/v4/stories?${params.toString()}`),
+      );
+      if (stories.length > 0) return stories;
+    } catch {
+      // Fall back to www browse HTML if tag API fails
+    }
+
+    const res = await fetchApi(this.getBrowseUrl(pageNo, genre));
+    if (!res.ok) {
+      throw new Error(`Wattpad browse request failed: HTTP ${res.status}`);
+    }
+    return parseBrowseStories(await res.text());
   }
 
   private mapStories(stories: WattpadStory[]): Plugin.NovelItem[] {
@@ -318,7 +374,9 @@ class WattpadPlugin implements Plugin.PluginBase {
       .replace(/^@/, '');
     if (configured) return configured;
 
-    const response = await fetchApi(`${SITE}/api/v3/internal/current_user`);
+    const response = await this.fetchWithFailover(
+      '/api/v3/internal/current_user',
+    );
     if (response.ok) {
       const data = (await response.json().catch(() => null)) as {
         username?: string;
@@ -416,7 +474,9 @@ class WattpadPlugin implements Plugin.PluginBase {
       (options?.filters?.language?.value as string | undefined) ??
       String(VIETNAMESE_LANGUAGE_ID);
     if (genre) {
-      return this.mapStories(await this.fetchBrowseStories(pageNo, genre));
+      return this.mapStories(
+        await this.fetchBrowseStories(pageNo, genre, language),
+      );
     }
 
     const response = await this.fetchJson(this.getStoriesUrl(pageNo, language));
@@ -426,7 +486,7 @@ class WattpadPlugin implements Plugin.PluginBase {
   async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
     const storyId = getId(novelPath);
     const response = await this.fetchJson(
-      `${SITE}/api/v3/stories/${encodeURIComponent(storyId)}`,
+      `/api/v3/stories/${encodeURIComponent(storyId)}`,
     );
     if (!isWattpadStory(response)) {
       throw new Error('Invalid Wattpad story response');
@@ -477,8 +537,8 @@ class WattpadPlugin implements Plugin.PluginBase {
 
   async parseChapter(chapterPath: string): Promise<string> {
     const chapterId = getId(chapterPath);
-    const response = await fetchApi(
-      `${SITE}/apiv2/storytext?id=${encodeURIComponent(chapterId)}`,
+    const response = await this.fetchWithFailover(
+      `/apiv2/storytext?id=${encodeURIComponent(chapterId)}`,
     );
     if (!response.ok) {
       throw new Error(

@@ -1,6 +1,7 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 
 import { Plugin } from '@/types/plugin';
 
@@ -18,7 +19,139 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
   name = 'Pixiv Novel';
   icon = 'icon.png';
   site = 'https://www.pixiv.net';
-  version = '1.1.3';
+  version = '1.1.4';
+
+  pluginSettings: Plugin.PluginSettings = {
+    translateMode: {
+      type: 'Select',
+      label: 'Dịch chương (Google Translate)',
+      value: 'off',
+      options: [
+        { label: 'Tắt (Tiếng Nhật gốc)', value: 'off' },
+        { label: 'Tiếng Việt', value: 'vi' },
+        { label: 'English', value: 'en' },
+        { label: 'Song ngữ (Nhật - Việt)', value: 'bilingual_vi' },
+      ],
+    },
+  };
+
+  private get translateMode(): string {
+    const val = storage.get('translateMode');
+    return typeof val === 'string' && val ? val : 'off';
+  }
+
+  private async translateLinesChunk(
+    lines: string[],
+    targetLang: string,
+  ): Promise<string[]> {
+    const query = lines.join('\n');
+    const url =
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=${encodeURIComponent(targetLang)}&dt=t&q=` +
+      encodeURIComponent(query);
+    try {
+      const res = await fetchApi(url, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+          Accept: 'application/json',
+        },
+      });
+      if (!res.ok) return lines;
+      const data = (await res.json()) as unknown;
+      if (!Array.isArray(data) || !Array.isArray(data[0])) return lines;
+      const translated = (data[0] as unknown[])
+        .map(seg =>
+          Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : '',
+        )
+        .join('');
+      const split = translated.split('\n');
+      if (split.length === lines.length) {
+        return split.map(s => s.trim());
+      }
+      return [translated.trim()];
+    } catch {
+      return lines;
+    }
+  }
+
+  private cleanRubyForTranslate(line: string): string {
+    return line
+      .replace(/\[\[rb:([^>\]]+)\s*>\s*[^\]]+\]\]/g, '$1')
+      .replace(/\[chapter:([^\]]+)\]/g, '$1');
+  }
+
+  private async buildTranslatedHtml(
+    rawLines: string[],
+    mode: string,
+  ): Promise<string> {
+    const targetLang = mode === 'en' ? 'en' : 'vi';
+    const isBilingual = mode === 'bilingual_vi';
+
+    // Pack raw Japanese text <= 280 chars per request so percent-encoded URLs stay short.
+    const chunks: { orig: string[]; clean: string[] }[] = [];
+    let curOrig: string[] = [];
+    let curClean: string[] = [];
+    let curLen = 0;
+
+    for (const line of rawLines) {
+      const cleaned = this.cleanRubyForTranslate(line);
+      if (curOrig.length > 0 && curLen + cleaned.length + 1 > 280) {
+        chunks.push({ orig: curOrig, clean: curClean });
+        curOrig = [];
+        curClean = [];
+        curLen = 0;
+      }
+      curOrig.push(line);
+      curClean.push(cleaned);
+      curLen += cleaned.length + 1;
+    }
+    if (curOrig.length > 0) {
+      chunks.push({ orig: curOrig, clean: curClean });
+    }
+
+    const translatedChunks: string[][] = new Array(chunks.length);
+    for (let i = 0; i < chunks.length; i += 3) {
+      const batch = chunks.slice(i, i + 3);
+      const results = await Promise.all(
+        batch.map(chunk => this.translateLinesChunk(chunk.clean, targetLang)),
+      );
+      for (let j = 0; j < results.length; j++) {
+        translatedChunks[i + j] = results[j];
+      }
+    }
+
+    const htmlParts: string[] = [];
+    for (let i = 0; i < chunks.length; i++) {
+      const orig = chunks[i].orig;
+      const trans = translatedChunks[i];
+      if (trans.length === orig.length) {
+        for (let j = 0; j < orig.length; j++) {
+          if (isBilingual) {
+            htmlParts.push(`<p>${encodeHtmlEntities(orig[j])}</p>`);
+            htmlParts.push(`<p><em>${encodeHtmlEntities(trans[j])}</em></p>`);
+          } else {
+            htmlParts.push(`<p>${encodeHtmlEntities(trans[j])}</p>`);
+          }
+        }
+      } else {
+        if (isBilingual) {
+          for (const line of orig) {
+            htmlParts.push(`<p>${encodeHtmlEntities(line)}</p>`);
+          }
+        }
+        for (const tLine of trans.join('\n').split('\n')) {
+          const trimmed = tLine.trim();
+          if (!trimmed) continue;
+          htmlParts.push(
+            isBilingual
+              ? `<p><em>${encodeHtmlEntities(trimmed)}</em></p>`
+              : `<p>${encodeHtmlEntities(trimmed)}</p>`,
+          );
+        }
+      }
+    }
+    return `<div>${htmlParts.join('<br/>')}</div>`;
+  }
 
   get imageRequestInit() {
     return {
@@ -342,10 +475,18 @@ class PixivNovelPlugin implements Plugin.PagePlugin {
     );
 
     const content = body?.content || '';
-    return `<div>${content
+    const lines = content
       .split('\n')
-      .filter((line: string) => line.trim().length > 0)
-      .map((line: string) => `<p>${encodeHtmlEntities(line.trim())}</p>`)
+      .map((line: string) => line.trim())
+      .filter((line: string) => line.length > 0);
+
+    const mode = this.translateMode;
+    if (mode !== 'off' && lines.length > 0) {
+      return this.buildTranslatedHtml(lines, mode);
+    }
+
+    return `<div>${lines
+      .map((line: string) => `<p>${encodeHtmlEntities(line)}</p>`)
       .join('<br/>')}</div>`;
   }
 

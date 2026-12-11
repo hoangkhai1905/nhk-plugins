@@ -8,13 +8,9 @@ import { Plugin } from '@/types/plugin';
 
 import { aesEcbDecrypt, base64ToBytes } from './crypto';
 
-const API_HOSTS = [
-  'https://api-01.mottruyen.vn',
-  'https://api-02.mottruyen.vn',
-  'https://api.mottruyen.vn',
-];
-const WEB_HOST = 'https://mottruyen.com.vn';
-const IMAGE_STORAGE = 'https://static.mottruyen.com.vn/api/v1/storage';
+const API_HOSTS = ['https://api.mottruyen.app'];
+const WEB_HOST = 'https://mottruyen.app';
+const IMAGE_STORAGE = 'https://static.mottruyen.app/api/v1/storage';
 const APP_VERSION = '4.3.2';
 const PACKAGE_NAME = 'com.tungdx.mottruyenapp';
 const CHAPTER_AES_KEY = '7BdHgqdizVWKwzCHBcXluUtorL09lrnk';
@@ -60,7 +56,7 @@ function imageUrl(path: string): string {
   if (!path) return '';
   if (/^https?:\/\//i.test(path)) return path;
   if (path.startsWith('/api/v1/storage'))
-    return `https://static.mottruyen.com.vn${path}`;
+    return `https://static.mottruyen.app${path}`;
   return `${IMAGE_STORAGE}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
@@ -202,7 +198,7 @@ class MotTruyenPlugin implements Plugin.PluginBase {
   name = 'Mọt Truyện';
   icon = 'icon.png';
   site = WEB_HOST;
-  version = '1.0.7';
+  version = '1.0.8';
 
   async popularNovels(
     pageNo: number,

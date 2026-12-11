@@ -1,25 +1,102 @@
-import { fetchText } from '@libs/fetch';
+import { fetchApi } from '@libs/fetch';
 import { Filters } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
+
+const DOMAIN_URLS = [
+  'https://luvevalandn1.co',
+  'https://luvevalandn2.co',
+  'https://luvevaland.co',
+];
 
 class LuvevalandPlugin implements Plugin.PluginBase {
   id = 'luvevaland.co';
   name = 'Luvevaland';
   icon = 'icon.png';
-  site = 'https://luvevalandn1.co';
-  version = '1.0.8';
+  private activeOrigin: string | null = null;
+
+  get site(): string {
+    return this.selectedDomain;
+  }
+
+  private get currentSite(): string {
+    return this.activeOrigin || this.site;
+  }
+
+  version = '1.0.9';
   filters: Filters | undefined = undefined;
+
+  pluginSettings: Plugin.PluginSettings = {
+    selectedDomain: {
+      type: 'Select',
+      label: 'Tên miền ưu tiên',
+      value: DOMAIN_URLS[0],
+      options: DOMAIN_URLS.map(u => ({
+        label: u.replace(/^https?:\/\//, ''),
+        value: u,
+      })),
+    },
+  };
+
+  private get selectedDomain(): string {
+    const val = storage.get('selectedDomain');
+    return typeof val === 'string' && DOMAIN_URLS.includes(val)
+      ? val
+      : DOMAIN_URLS[0];
+  }
+
+  private async fetchTextWithFailover(pathAndQuery: string): Promise<string> {
+    const cleanPath = pathAndQuery.startsWith('/')
+      ? pathAndQuery
+      : `/${pathAndQuery}`;
+    const ordered = [
+      ...new Set(
+        [this.activeOrigin, this.site, ...DOMAIN_URLS].filter(
+          (v): v is string => Boolean(v),
+        ),
+      ),
+    ];
+    let lastError: unknown;
+    let lastRes: Response | null = null;
+
+    for (const origin of ordered) {
+      try {
+        const res = await fetchApi(`${origin}${cleanPath}`);
+        if (res.status === 0 || res.status >= 520) {
+          lastRes = res;
+          continue;
+        }
+        this.activeOrigin = origin;
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        return res.text();
+      } catch (err) {
+        if (err instanceof Error && /^HTTP \d+/.test(err.message)) {
+          throw err;
+        }
+        lastError = err;
+      }
+    }
+
+    if (lastRes) {
+      throw new Error(`HTTP ${lastRes.status}`);
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Không thể kết nối Luvevaland');
+  }
 
   async popularNovels(
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const url = new URL(`${this.site}/danh-sach-chuong-moi-cap-nhat/novel`);
-    url.searchParams.set('page', pageNo.toString());
-    const response = await fetchText(url.toString());
+    const response = await this.fetchTextWithFailover(
+      `/danh-sach-chuong-moi-cap-nhat/novel?page=${pageNo}`,
+    );
     const loadedCheerio = loadCheerio(response);
     const novels: Plugin.NovelItem[] = [];
     const container = loadedCheerio('.comic-box-container .row');
@@ -42,7 +119,7 @@ class LuvevalandPlugin implements Plugin.PluginBase {
   }
 
   async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
-    const text = await fetchText(`${this.site}${novelPath}`);
+    const text = await this.fetchTextWithFailover(novelPath);
     const loadedCheerio = loadCheerio(text);
     const novel: Plugin.SourceNovel = {
       path: novelPath,
@@ -149,7 +226,7 @@ class LuvevalandPlugin implements Plugin.PluginBase {
         'This chapter is not yet available. Please check back later.',
       );
     }
-    const response = await fetchText(`${this.site}${chapterPath}`);
+    const response = await this.fetchTextWithFailover(chapterPath);
     const $ = loadCheerio(response);
     const chapterContent = $('#chapter-content').html()!;
     return chapterContent;
@@ -161,11 +238,13 @@ class LuvevalandPlugin implements Plugin.PluginBase {
   ): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
     const novels: Plugin.NovelItem[] = [];
-    // https://luvevaland.co/tim-kiem?s=anh&word_type=2&status=&sort-by=name&sort-desc=desc&sort-view=&sort-number-chapter=&sort-date-update=&sort-number-word=
-    const url = new URL(`${this.site}/tim-kiem`);
-    url.searchParams.set('s', searchTerm);
-    url.searchParams.set('word_type', '2'); // Novel only
-    const response = await fetchText(url.toString());
+    const params = new URLSearchParams({
+      s: searchTerm,
+      word_type: '2',
+    });
+    const response = await this.fetchTextWithFailover(
+      `/tim-kiem?${params.toString()}`,
+    );
     const loadedCheerio = loadCheerio(response);
     const firstTable = loadedCheerio('table.book__list').first();
     firstTable.find('tbody tr').each((i, row) => {
@@ -192,7 +271,7 @@ class LuvevalandPlugin implements Plugin.PluginBase {
   }
 
   resolveUrl(path: string, isNovel?: boolean): string {
-    return this.site + path;
+    return `${this.currentSite}${path.startsWith('/') ? path : `/${path}`}`;
   }
 }
 
