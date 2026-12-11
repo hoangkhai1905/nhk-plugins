@@ -1,6 +1,7 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 import { load as loadCheerio } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
@@ -29,7 +30,19 @@ class TieuThuyetMangPlugin implements Plugin.PluginBase {
   name = 'Tiểu Thuyết Mạng';
   icon = 'icon.png';
   site = 'https://tieuthuyetmang.com';
-  version = '1.1.3';
+  version = '1.1.4';
+
+  pluginSettings: Plugin.PluginSettings = {
+    showRatingInSummary: {
+      value: true,
+      label: 'Hiện đánh giá & lượt xem trong tóm tắt',
+      type: 'Switch',
+    },
+  };
+
+  get showRatingInSummary(): boolean {
+    return storage.get('showRatingInSummary') !== false;
+  }
 
   imageRequestInit: Plugin.ImageRequestInit = {
     headers: {
@@ -408,17 +421,69 @@ class TieuThuyetMangPlugin implements Plugin.PluginBase {
       .attr('src');
 
     const chapters = this.parseChaptersFromHtml(html, novelPath);
+    const normalizedPath = this.normalizeNovelPath(novelPath);
+
+    let fullSummary = summary;
+    let rating: number | undefined;
+    if (this.showRatingInSummary) {
+      const slug = normalizedPath
+        .replace(/^\/+truyen\//, '')
+        .replace(/\/.*$/, '');
+      if (slug) {
+        try {
+          const statsRes = await fetchApi(
+            `https://be.tieuthuyetmang.com/api/stories/${encodeURIComponent(slug)}`,
+            { headers: this.requestHeaders() },
+          );
+          if (statsRes.ok) {
+            const stats = (await statsRes.json().catch(() => null)) as {
+              avgRating?: number;
+              ratings_count?: number;
+              viewCount?: number;
+              contentDescription?: string;
+            } | null;
+            if (stats) {
+              const statParts: string[] = [];
+              if (typeof stats.avgRating === 'number' && stats.avgRating > 0) {
+                rating = stats.avgRating;
+                const countStr =
+                  typeof stats.ratings_count === 'number'
+                    ? ` (${stats.ratings_count} đánh giá)`
+                    : '';
+                statParts.push(`⭐ ${stats.avgRating.toFixed(1)}/5${countStr}`);
+              }
+              if (typeof stats.viewCount === 'number' && stats.viewCount > 0) {
+                statParts.push(
+                  `👁️ ${stats.viewCount.toLocaleString('en-US')} lượt xem`,
+                );
+              }
+              if (!fullSummary && stats.contentDescription) {
+                fullSummary = stats.contentDescription.trim();
+              }
+              if (statParts.length) {
+                fullSummary = [statParts.join(' · '), fullSummary]
+                  .filter(Boolean)
+                  .join('\n\n');
+              }
+            }
+          }
+        } catch {
+          // Optional stats endpoint — ignore failures
+        }
+      }
+    }
 
     return {
-      path: this.normalizeNovelPath(novelPath),
+      path: normalizedPath,
       name: title || 'Untitled',
       cover: this.normalizeCoverUrl(thumbnailRaw),
-      summary,
+      summary: fullSummary,
       author,
       genres,
       status: statusText
         ? this.normalizeStatus(statusText)
         : NovelStatus.Unknown,
+      ...(typeof rating === 'number' ? { rating } : {}),
       chapters,
     };
   }

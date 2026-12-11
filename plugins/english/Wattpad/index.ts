@@ -56,6 +56,9 @@ type WattpadStory = {
   description?: string;
   tags?: string[];
   completed?: boolean;
+  voteCount?: number;
+  readCount?: number;
+  commentCount?: number;
   language?: { id?: number | string; name?: string };
   user?: { name?: string };
   parts?: WattpadPart[];
@@ -146,7 +149,7 @@ class WattpadEnglishPlugin implements Plugin.PluginBase {
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.1';
+  version = '1.0.2';
 
   pluginSettings: Plugin.PluginSettings = {
     username: {
@@ -154,6 +157,11 @@ class WattpadEnglishPlugin implements Plugin.PluginBase {
       label:
         'Wattpad username (optional — leave blank if logged in via WebView)',
       type: 'Text',
+    },
+    showRatingInSummary: {
+      value: true,
+      label: 'Show reads, votes & comments in summary',
+      type: 'Switch',
     },
   };
 
@@ -354,12 +362,37 @@ class WattpadEnglishPlugin implements Plugin.PluginBase {
         ...(part.createDate ? { releaseTime: part.createDate } : {}),
       }));
 
+    const statParts: string[] = [];
+    if (storage.get('showRatingInSummary') !== false) {
+      if (typeof response.readCount === 'number' && response.readCount > 0) {
+        statParts.push(
+          `👁️ ${response.readCount.toLocaleString('en-US')} reads`,
+        );
+      }
+      if (typeof response.voteCount === 'number' && response.voteCount > 0) {
+        statParts.push(
+          `⭐ ${response.voteCount.toLocaleString('en-US')} votes`,
+        );
+      }
+      if (
+        typeof response.commentCount === 'number' &&
+        response.commentCount > 0
+      ) {
+        statParts.push(
+          `💬 ${response.commentCount.toLocaleString('en-US')} comments`,
+        );
+      }
+    }
+    const summary = [statParts.join(' · '), response.description || '']
+      .filter(Boolean)
+      .join('\n\n');
+
     return {
       name: response.title ?? storyId,
       path: String(response.id),
       cover: response.cover || undefined,
       author: response.user?.name,
-      summary: response.description,
+      summary: summary || undefined,
       genres: Array.isArray(response.tags)
         ? response.tags.join(', ')
         : undefined,

@@ -41,6 +41,11 @@ type ZumiNovel = {
   status?: string;
   country?: string | null;
   chaptersCount?: number;
+  rating?: number;
+  ratingCount?: number;
+  bookmarks?: number;
+  followers?: number;
+  nominations?: number;
   chapters?: ZumiChapter[];
 };
 
@@ -146,7 +151,7 @@ class ZumiNovelPlugin implements Plugin.PluginBase {
   name = 'ZumiNovel';
   icon = 'icon.png';
   site = SITE;
-  version = '1.1.3';
+  version = '1.1.4';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -155,10 +160,19 @@ class ZumiNovelPlugin implements Plugin.PluginBase {
       label: 'Hiện truyện RAW',
       type: 'Switch',
     },
+    showRatingInSummary: {
+      value: true,
+      label: 'Hiện đánh giá & bình luận trong tóm tắt',
+      type: 'Switch',
+    },
   };
 
   get showRaw(): boolean {
     return storage.get('showRaw') as boolean;
+  }
+
+  get showRatingInSummary(): boolean {
+    return storage.get('showRatingInSummary') !== false;
   }
 
   private novelIdCache = new Map<string, string>();
@@ -386,6 +400,100 @@ class ZumiNovelPlugin implements Plugin.PluginBase {
     novel.cover = this.resolveCover(data.coverUrl);
     novel.summary = cleanDescriptionHtml(data.description || '');
     novel.status = parseZumiStatus(data.status);
+
+    if (typeof data.rating === 'number' && data.rating > 0) {
+      novel.rating = data.rating;
+    }
+
+    if (this.showRatingInSummary) {
+      const statParts: string[] = [];
+      if (typeof data.rating === 'number' && data.rating > 0) {
+        const countStr =
+          typeof data.ratingCount === 'number'
+            ? ` (${data.ratingCount} đánh giá)`
+            : '';
+        statParts.push(`⭐ ${data.rating.toFixed(1)}/5${countStr}`);
+      }
+      if (typeof data.followers === 'number' && data.followers > 0) {
+        statParts.push(`❤️ ${data.followers} theo dõi`);
+      }
+      if (typeof data.bookmarks === 'number' && data.bookmarks > 0) {
+        statParts.push(`🔖 ${data.bookmarks} đánh dấu`);
+      }
+      if (typeof data.nominations === 'number' && data.nominations > 0) {
+        statParts.push(`🏆 ${data.nominations} đề cử`);
+      }
+
+      const novelId = data.id || data._id;
+      const reviewLines: string[] = [];
+      const commentLines: string[] = [];
+
+      if (novelId) {
+        const headers = {
+          Accept: 'application/json',
+          Referer: `${this.site}/`,
+        };
+        const [reviewsJson, commentsJson] = await Promise.all([
+          fetchApi(
+            `${this.site}/api/novels/${encodeURIComponent(novelId)}/reviews?limit=3`,
+            { headers },
+          )
+            .then(r => (r.ok ? r.json() : null))
+            .catch(() => null) as Promise<{
+            data?: { rating?: number; content?: string; username?: string }[];
+          } | null>,
+          fetchApi(
+            `${this.site}/api/novels/${encodeURIComponent(novelId)}/comments?limit=5`,
+            { headers },
+          )
+            .then(r => (r.ok ? r.json() : null))
+            .catch(() => null) as Promise<{
+            data?: { content?: string; username?: string }[];
+          } | null>,
+        ]);
+
+        if (Array.isArray(reviewsJson?.data)) {
+          for (const rv of reviewsJson.data.slice(0, 3)) {
+            const text = cleanDescriptionHtml(rv.content || '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (!text) continue;
+            const user = rv.username?.trim() || 'Ẩn danh';
+            const stars =
+              typeof rv.rating === 'number' && rv.rating > 0
+                ? ` (${rv.rating}/5⭐)`
+                : '';
+            reviewLines.push(`• ${user}${stars}: ${text}`);
+          }
+        }
+
+        if (Array.isArray(commentsJson?.data)) {
+          for (const c of commentsJson.data.slice(0, 5)) {
+            const text = cleanDescriptionHtml(c.content || '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (!text) continue;
+            const user = c.username?.trim() || 'Ẩn danh';
+            commentLines.push(`• ${user}: ${text}`);
+          }
+        }
+      }
+
+      const blocks: string[] = [];
+      if (statParts.length) {
+        blocks.push(statParts.join(' · '));
+      }
+      if (novel.summary) {
+        blocks.push(novel.summary);
+      }
+      if (reviewLines.length) {
+        blocks.push(`--- Đánh giá ---\n${reviewLines.join('\n')}`);
+      }
+      if (commentLines.length) {
+        blocks.push(`--- Bình luận mới ---\n${commentLines.join('\n')}`);
+      }
+      novel.summary = blocks.join('\n\n');
+    }
 
     const genreParts: string[] = [];
     if (data.novelType) {

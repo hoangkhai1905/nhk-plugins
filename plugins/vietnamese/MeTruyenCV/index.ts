@@ -1,6 +1,7 @@
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
+import { storage } from '@libs/storage';
 import { bytesToUtf8, utf8ToBytes } from '@libs/utils';
 
 import { Plugin } from '@/types/plugin';
@@ -86,6 +87,11 @@ type BookItem = {
   poster: { default: string; '300': string; '600': string };
   synopsis: string;
   vote_count: number;
+  review_score?: number;
+  review_count?: number;
+  comment_count?: number;
+  bookmark_count?: number;
+  view_count?: number;
   status: number;
   status_name: string;
   chapter_count: number;
@@ -113,7 +119,20 @@ class MeTruyenCVPlugin implements Plugin.PluginBase {
   name = 'MeTruyenCV';
   icon = 'icon.png';
   site = 'https://metruyencv.com';
-  version = '1.0.9';
+  version = '1.0.10';
+
+  pluginSettings: Plugin.PluginSettings = {
+    showRatingInSummary: {
+      value: true,
+      label: 'Hiển thị số sao, đánh giá & bình luận trong mô tả',
+      type: 'Switch',
+    },
+  };
+
+  private get showRatingInSummary(): boolean {
+    const val = storage.get('showRatingInSummary');
+    return val === undefined || val === null ? true : Boolean(val);
+  }
 
   async popularNovels(
     pageNo: number,
@@ -170,6 +189,85 @@ class MeTruyenCVPlugin implements Plugin.PluginBase {
       ? book.genres.map((g: { name: string }) => g.name).join(', ')
       : '';
 
+    const showMeta = this.showRatingInSummary;
+    const [reviewsRes, commentsRes] = showMeta
+      ? await Promise.all([
+          apiGet(`reviews?filter[book_id]=${bookId}&limit=4`).catch(() => null),
+          apiGet(
+            `comments?filter[object_id]=${bookId}&filter[object_type]=Book&limit=5`,
+          ).catch(() => null),
+        ])
+      : [null, null];
+
+    let summary = book?.synopsis || '';
+    if (showMeta) {
+      const infoLines: string[] = [];
+      if (book?.review_score != null && Number(book.review_score) > 0) {
+        const count = book.review_count
+          ? ` (${book.review_count} đánh giá)`
+          : '';
+        infoLines.push(
+          `⭐ Đánh giá: ${Number(book.review_score).toFixed(2)}/5${count}`,
+        );
+      }
+      const statParts: string[] = [];
+      if (book?.bookmark_count) {
+        statParts.push(
+          `🔖 ${Number(book.bookmark_count).toLocaleString('vi-VN')} lưu`,
+        );
+      }
+      if (book?.vote_count) {
+        statParts.push(
+          `💐 ${Number(book.vote_count).toLocaleString('vi-VN')} đề cử`,
+        );
+      }
+      if (book?.view_count) {
+        statParts.push(
+          `👁️ ${Number(book.view_count).toLocaleString('vi-VN')} đọc`,
+        );
+      }
+      if (statParts.length > 0) infoLines.push(statParts.join(' · '));
+
+      const reviews = Array.isArray(reviewsRes?.data)
+        ? reviewsRes.data.slice(0, 3)
+        : [];
+      if (reviews.length > 0) {
+        infoLines.push('📝 Đánh giá:');
+        for (const r of reviews) {
+          const score =
+            r?.average_score != null
+              ? `[${Number(r.average_score).toFixed(1)}⭐] `
+              : '';
+          const user = r?.creator?.name ? `${r.creator.name}: ` : '';
+          const text = String(r?.content || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 180);
+          if (text) infoLines.push(`• ${score}${user}${text}`);
+        }
+      }
+
+      const comments = Array.isArray(commentsRes?.data)
+        ? commentsRes.data.slice(0, 3)
+        : [];
+      if (comments.length > 0) {
+        infoLines.push('💬 Bình luận:');
+        for (const c of comments) {
+          const text = String(c?.content || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 180);
+          if (text) infoLines.push(`• ${text}`);
+        }
+      }
+
+      if (infoLines.length > 0) {
+        summary = [summary, `───────\n${infoLines.join('\n')}`]
+          .filter(Boolean)
+          .join('\n\n');
+      }
+    }
+
     const novel: Plugin.SourceNovel = {
       path: novelPath,
       name: book?.name || 'Không có tiêu đề',
@@ -180,7 +278,7 @@ class MeTruyenCVPlugin implements Plugin.PluginBase {
         undefined,
       author: authorName,
       genres,
-      summary: book?.synopsis || '',
+      summary,
       status,
       chapters: chaptersData.map(ch => ({
         name: ch.name,

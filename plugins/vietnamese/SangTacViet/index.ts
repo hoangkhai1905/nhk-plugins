@@ -1,4 +1,4 @@
-import { fetchApi, fetchText } from '@libs/fetch';
+import { fetchApi } from '@libs/fetch';
 import { NovelStatus } from '@libs/novelStatus';
 import { storage } from '@libs/storage';
 /* eslint-disable no-useless-escape */
@@ -332,11 +332,17 @@ class SangTacVietPlugin implements Plugin.PluginBase {
   customJS = 'custom.js';
   filters = filters;
   private cookieJar = new Map<string, Record<string, string>>();
+  private activeOrigin: string | null = null;
 
   get site() {
     return DOMAINS[this.selectedDomain] || SITE;
   }
-  version = '1.1.5';
+
+  private get currentSite(): string {
+    return this.activeOrigin || this.site;
+  }
+
+  version = '1.1.6';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -382,6 +388,11 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       label: 'Tự động nhận diện & thay tên riêng (theo bảng họ + tần suất)',
       value: false,
     },
+    showRatingInSummary: {
+      type: 'Switch',
+      label: 'Hiện thống kê & bình luận trong tóm tắt',
+      value: true,
+    },
   };
 
   get selectedDomain(): string {
@@ -410,6 +421,67 @@ class SangTacVietPlugin implements Plugin.PluginBase {
 
   get forceFetch() {
     return storage.get('forceFetch') as boolean;
+  }
+
+  get showRatingInSummary(): boolean {
+    return storage.get('showRatingInSummary') !== false;
+  }
+
+  private getCandidateOrigins(): string[] {
+    const preferred = this.site;
+    const ordered = [this.activeOrigin, preferred, ...DOMAIN_URLS].filter(
+      (v): v is string => Boolean(v),
+    );
+    return [...new Set(ordered)];
+  }
+
+  private async fetchWithFailover(
+    pathWithQuery: string,
+    initOrFactory?:
+      | Parameters<typeof fetchApi>[1]
+      | ((origin: string) => Parameters<typeof fetchApi>[1]),
+  ): Promise<{ res: Response; origin: string }> {
+    const path = pathWithQuery.startsWith('/')
+      ? pathWithQuery
+      : `/${pathWithQuery}`;
+    const origins = this.getCandidateOrigins();
+    let lastError: unknown;
+    let lastResponse: { res: Response; origin: string } | null = null;
+
+    for (const origin of origins) {
+      const init =
+        typeof initOrFactory === 'function'
+          ? initOrFactory(origin)
+          : initOrFactory;
+      try {
+        const res = await fetchApi(`${origin}${path}`, init);
+        if (res.status === 0 || res.status >= 520) {
+          lastResponse = { res, origin };
+          continue;
+        }
+        this.activeOrigin = origin;
+        return { res, origin };
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    if (lastResponse) {
+      return lastResponse;
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Không thể kết nối tới bất kỳ máy chủ Sáng Tác Việt nào.');
+  }
+
+  private async fetchTextWithFailover(
+    pathWithQuery: string,
+    initOrFactory?:
+      | Parameters<typeof fetchApi>[1]
+      | ((origin: string) => Parameters<typeof fetchApi>[1]),
+  ): Promise<string> {
+    const { res } = await this.fetchWithFailover(pathWithQuery, initOrFactory);
+    return res.text();
   }
 
   private getOriginJar(origin: string): Record<string, string> {
@@ -496,18 +568,22 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     method: 'bookmarked' | 'mybook',
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const url = new URL(`${this.site}/mobile/booklist.php`);
-    url.searchParams.set('method', method);
-    url.searchParams.set('p', String(Math.max(0, pageNo - 1)));
-
-    const res = await fetchApi(url.toString(), {
-      headers: {
-        'x-stv-transport': 'app',
-        'x-requested-with': 'com.sangtacviet.mobilereader',
-        Accept: 'application/json',
-        Referer: `${this.site}/`,
-      },
+    const params = new URLSearchParams({
+      method,
+      p: String(Math.max(0, pageNo - 1)),
     });
+
+    const { res, origin } = await this.fetchWithFailover(
+      `/mobile/booklist.php?${params.toString()}`,
+      candidateOrigin => ({
+        headers: {
+          'x-stv-transport': 'app',
+          'x-requested-with': 'com.sangtacviet.mobilereader',
+          Accept: 'application/json',
+          Referer: `${candidateOrigin}/`,
+        },
+      }),
+    );
     if (!res.ok) {
       throw new Error(
         `Không thể tải tủ sách Sáng Tác Việt (HTTP ${res.status}).`,
@@ -560,7 +636,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
             : '';
       const cover = rawThumb
         ? this.fixCoverUrl(
-            rawThumb.startsWith('http') ? rawThumb : `${this.site}${rawThumb}`,
+            rawThumb.startsWith('http') ? rawThumb : `${origin}${rawThumb}`,
           )
         : undefined;
 
@@ -602,25 +678,33 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       tag = filters.tag?.value?.join(',') || '';
     }
 
-    const url = new URL(`${this.site}/io/searchtp/searchBooks`);
-    url.searchParams.set('find', '');
-    url.searchParams.set('minc', minc);
-    url.searchParams.set('sort', sort);
-    url.searchParams.set('tag', tag);
-    if (category) url.searchParams.set('category', category);
-    if (type) url.searchParams.set('type', type);
-    if (step) url.searchParams.set('step', step);
-    if (host) url.searchParams.set('host', host);
-    url.searchParams.set('p', String(pageNo));
+    const params = new URLSearchParams({
+      find: '',
+      minc,
+      sort,
+      tag,
+      p: String(pageNo),
+    });
+    if (category) params.set('category', category);
+    if (type) params.set('type', type);
+    if (step) params.set('step', step);
+    if (host) params.set('host', host);
 
-    const html = await fetchText(url.toString());
+    const html = await this.fetchTextWithFailover(
+      `/io/searchtp/searchBooks?${params.toString()}`,
+    );
     return this.parseNovelsFromHTML(html);
   }
 
   fixCoverUrl(url: any): string | undefined {
     if (!url) return undefined;
-    if (typeof url === 'string' && url.startsWith('http://'))
+    if (
+      typeof url === 'string' &&
+      url.startsWith('http://') &&
+      !/^http:\/\/\d+(?:\.\d+){3}(?:[:/]|$)/i.test(url)
+    ) {
       return url.replace(/^http:/, 'https:');
+    }
     return url as string;
   }
 
@@ -629,28 +713,34 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     const pathParts = novelPath.replace(/^\/|\/$/g, '').split('/');
     const bookHost = pathParts[1] || '';
     const bookId = pathParts[3] || '';
+    const refererPath = `/truyen/${bookHost}/${pathParts[2] || '1'}/${bookId}/`;
 
-    const headers = {
+    const buildHeaders = (origin: string) => ({
       'x-stv-transport': 'app',
       'x-requested-with': 'com.sangtacviet.mobilereader',
-      Referer: `${this.site}/truyen/${bookHost}/${pathParts[2]}/${bookId}/`,
-    };
+      Referer: `${origin}${refererPath}`,
+    });
 
     const novel: Plugin.SourceNovel = {
       path: novelPath,
       name: 'Không có tiêu đề',
     };
 
+    const statParts: string[] = [];
+
     // Step 1: Fetch novel info via JSON API
     if (bookHost && bookId) {
-      const infoUrl = new URL(`${this.site}/mobile/bookinfo.php`);
-      infoUrl.searchParams.set('host', bookHost);
-      infoUrl.searchParams.set('hid', bookId);
-      const infoRes = await fetchApi(infoUrl.toString(), { headers });
+      const infoParams = new URLSearchParams({
+        host: bookHost,
+        hid: bookId,
+      });
+      const { res: infoRes, origin } = await this.fetchWithFailover(
+        `/mobile/bookinfo.php?${infoParams.toString()}`,
+        candidateOrigin => ({ headers: buildHeaders(candidateOrigin) }),
+      );
       const infoJson = await infoRes.json();
 
       if (infoJson.code === 100 && infoJson.book) {
-        console.log('infoJson.book', infoJson.book);
         const book = infoJson.book;
         novel.name = (book.tname || book.name || 'Không có tiêu đề').trim();
         novel.author = (book.hauthor || book.author || '').trim();
@@ -664,8 +754,21 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         novel.cover = this.fixCoverUrl(
           book.thumb && book.thumb.startsWith('http')
             ? book.thumb
-            : `${this.site}${book.thumb}`,
+            : `${origin}${book.thumb}`,
         );
+
+        const formatMetric = (val: unknown): string | null => {
+          const n = Number(val);
+          return Number.isFinite(n) && n > 0 ? n.toLocaleString('en-US') : null;
+        };
+        const views = formatMetric(book.view);
+        const likes = formatMetric(book.liked);
+        const subs = formatMetric(book.subscribe);
+        const bookmarks = formatMetric(book.bookmark);
+        if (views) statParts.push(`👁️ ${views} lượt đọc`);
+        if (likes) statParts.push(`👍 ${likes} thích`);
+        if (subs) statParts.push(`🔔 ${subs} theo dõi`);
+        if (bookmarks) statParts.push(`🔖 ${bookmarks} đề cử`);
 
         const st = String(book.status || '')
           .trim()
@@ -679,7 +782,10 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         else novel.status = NovelStatus.Unknown;
       } else {
         // Fallback to HTML scraping if JSON API fails
-        const res = await fetchApi(this.site + novelPath, { headers });
+        const { res } = await this.fetchWithFailover(
+          novelPath,
+          candidateOrigin => ({ headers: buildHeaders(candidateOrigin) }),
+        );
         const html = await res.text();
         const $ = parseHTML(html);
         novel.name =
@@ -710,15 +816,56 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       }
     }
 
-    // Step 2: Fetch chapter list
+    // Step 2: Fetch chapter list (plus optional comments in parallel)
+    const commentLines: string[] = [];
     if (bookHost && bookId) {
-      const chapUrl = new URL(`${this.site}/index.php`);
-      chapUrl.searchParams.set('ngmar', 'chapterlist');
-      chapUrl.searchParams.set('h', bookHost);
-      chapUrl.searchParams.set('bookid', bookId);
-      chapUrl.searchParams.set('sajax', 'getchapterlist');
-      chapUrl.searchParams.set('force', 'true');
-      const chapRes = await fetchApi(chapUrl.toString(), { headers });
+      const chapParams = new URLSearchParams({
+        ngmar: 'chapterlist',
+        h: bookHost,
+        bookid: bookId,
+        sajax: 'getchapterlist',
+        force: 'true',
+      });
+      const commentParams = new URLSearchParams({
+        act: 'readcomment',
+        host: bookHost,
+        bookid: bookId,
+        start: '0',
+      });
+
+      const [{ res: chapRes }, commentJson] = await Promise.all([
+        this.fetchWithFailover(
+          `/index.php?${chapParams.toString()}`,
+          origin => ({
+            headers: buildHeaders(origin),
+          }),
+        ),
+        this.showRatingInSummary
+          ? (this.fetchWithFailover(
+              `/mobile/comment.php?${commentParams.toString()}`,
+              origin => ({ headers: buildHeaders(origin) }),
+            )
+              .then(r => (r.res.ok ? r.res.json() : null))
+              .catch(() => null) as Promise<{
+              code?: number;
+              list?: { name?: string; content?: string }[];
+            } | null>)
+          : Promise.resolve(null),
+      ]);
+
+      if (Array.isArray(commentJson?.list)) {
+        for (const c of commentJson.list.slice(0, 5)) {
+          const $c = parseHTML(String(c.content || ''), null, false);
+          $c('br').replaceWith(' ');
+          const text = decodeHtmlEntities($c.root().text())
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!text) continue;
+          const author = String(c.name || 'Ẩn danh').trim();
+          commentLines.push(`• ${author}: ${text}`);
+        }
+      }
+
       const chapJson = (await chapRes.json()) as {
         code: number;
         enckey?: string; // Unknown purpose
@@ -775,7 +922,22 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       .filter(g => g)
       .join(',')}`;
 
-    novel.summary = decodeHtmlEntities(novel.summary || '');
+    const baseSummary = decodeHtmlEntities(novel.summary || '');
+    if (this.showRatingInSummary) {
+      const blocks: string[] = [];
+      if (statParts.length) {
+        blocks.push(statParts.join(' · '));
+      }
+      if (baseSummary) {
+        blocks.push(baseSummary);
+      }
+      if (commentLines.length) {
+        blocks.push(`--- Bình luận mới ---\n${commentLines.join('\n')}`);
+      }
+      novel.summary = blocks.join('\n\n');
+    } else {
+      novel.summary = baseSummary;
+    }
 
     return novel;
   }
@@ -851,62 +1013,79 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     const bookHost = pathParts[1] || '';
     const bookId = pathParts[3] || '';
     const chapterId = pathParts[4] || '';
-    const referer = `${this.site}${chapterPath}`;
 
-    const origin = new URL(this.site).origin;
-    const oldJar = this.getOriginJar(origin);
-    for (const k of Object.keys(oldJar)) {
-      const lower = k.toLowerCase();
-      const keep =
-        lower.startsWith('cf_') ||
-        lower.startsWith('__cf') ||
-        lower === 'cf_clearance' ||
-        lower === 'transmode' ||
-        lower === 'foreignlang';
-      if (!keep) {
-        delete oldJar[k];
+    // Pin a working mirror via Step 1 before issuing subsequent session requests.
+    const cleanChapterPath = chapterPath.startsWith('/')
+      ? chapterPath
+      : `/${chapterPath}`;
+    let origin = this.currentSite;
+    const origins = this.getCandidateOrigins();
+
+    for (const candidateOrigin of origins) {
+      const oldJar = this.getOriginJar(candidateOrigin);
+      for (const k of Object.keys(oldJar)) {
+        const lower = k.toLowerCase();
+        const keep =
+          lower.startsWith('cf_') ||
+          lower.startsWith('__cf') ||
+          lower === 'cf_clearance' ||
+          lower === 'transmode' ||
+          lower === 'foreignlang';
+        if (!keep) {
+          delete oldJar[k];
+        }
+      }
+
+      this.applyTranslationCookies(candidateOrigin);
+
+      try {
+        const pageRes = await fetchApi(
+          `${candidateOrigin}${cleanChapterPath}`,
+          {
+            headers: { ...this._cookieHeader(candidateOrigin) },
+          },
+        );
+        if (pageRes.status === 0 || pageRes.status >= 520) {
+          continue;
+        }
+        origin = candidateOrigin;
+        this.activeOrigin = origin;
+        const html = await pageRes.text();
+        const firstCookies = this.extractCookiesFromHtml(html);
+        const jar = this.getOriginJar(origin);
+        for (const k in firstCookies) {
+          jar[k] = firstCookies[k];
+        }
+        const setCookieVal = pageRes.headers.get('set-cookie');
+        if (setCookieVal) {
+          this.absorbSetCookieHeader(origin, setCookieVal);
+        }
+        break;
+      } catch {
+        // try next mirror if transport fails
       }
     }
 
-    // Set translation cookies BEFORE Step 1 so the server sees them
-    // on the very first request (session creation).
-    this.applyTranslationCookies(origin);
-
-    // Step 1: prime the session — sends translation cookies with the GET.
-    try {
-      const pageRes = await fetchApi(referer, {
-        headers: { ...this._cookieHeader(origin) },
-      });
-      const html = await pageRes.text();
-      const firstCookies = this.extractCookiesFromHtml(html);
-      const jar = this.getOriginJar(origin);
-      for (const k in firstCookies) {
-        jar[k] = firstCookies[k];
-      }
-      const setCookieVal = pageRes.headers.get('set-cookie');
-      if (setCookieVal) {
-        this.absorbSetCookieHeader(origin, setCookieVal);
-      }
-    } catch {
-      // continue — server may still recognise the WebView's cookie jar
-    }
+    const referer = `${origin}${cleanChapterPath}`;
 
     // Re-apply translation cookies in case Step 1's Set-Cookie overwrote them.
     this.applyTranslationCookies(origin);
 
-    const apiUrl = new URL(`${this.site}/index.php`);
-    apiUrl.searchParams.set('bookid', bookId);
-    apiUrl.searchParams.set('h', bookHost);
-    apiUrl.searchParams.set('c', chapterId);
-    apiUrl.searchParams.set('ngmar', 'readc');
-    apiUrl.searchParams.set('sajax', 'readchapter');
-    apiUrl.searchParams.set('sty', '1');
-    apiUrl.searchParams.set('exts', '');
+    const apiParams = new URLSearchParams({
+      bookid: bookId,
+      h: bookHost,
+      c: chapterId,
+      ngmar: 'readc',
+      sajax: 'readchapter',
+      sty: '1',
+      exts: '',
+    });
+    const apiUrl = `${origin}/index.php?${apiParams.toString()}`;
 
     let rotatedAc: string | null = null;
     try {
       const acValue = this.getOriginJar(origin)._ac || '';
-      const probeRes = await fetchApi(apiUrl.toString(), {
+      const probeRes = await fetchApi(apiUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -945,7 +1124,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       realCookieHeader.Cookie = parts.join('; ');
       delete realCookieHeader.cookie;
     }
-    const chapRes = await fetchApi(apiUrl.toString(), {
+    const chapRes = await fetchApi(apiUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -1012,11 +1191,16 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         let bookid = detected.bookid;
         if (ABT_HOSTS.has(detected.host)) {
           try {
-            const abtUrl = new URL(`${this.site}/index.php`);
-            abtUrl.searchParams.set('sajax', 'tryaddabtrecord');
-            abtUrl.searchParams.set('host', detected.host);
-            abtUrl.searchParams.set('abtbookid', bookid);
-            const txt = (await fetchText(abtUrl.toString())).trim();
+            const abtParams = new URLSearchParams({
+              sajax: 'tryaddabtrecord',
+              host: detected.host,
+              abtbookid: bookid,
+            });
+            const txt = (
+              await this.fetchTextWithFailover(
+                `/index.php?${abtParams.toString()}`,
+              )
+            ).trim();
             const num = /^[0-9]+/.exec(txt);
             if (!num) return [];
             bookid = num[0];
@@ -1028,23 +1212,27 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         let name = `${detected.host} | ${bookid}`;
         let cover: string | undefined;
         try {
-          const infoUrl = new URL(`${this.site}/mobile/bookinfo.php`);
-          infoUrl.searchParams.set('host', detected.host);
-          infoUrl.searchParams.set('hid', bookid);
-          const infoRes = await fetchApi(infoUrl.toString(), {
-            headers: {
-              'x-stv-transport': 'app',
-              'x-requested-with': 'com.sangtacviet.mobilereader',
-              Referer: `${this.site}${path}`,
-            },
+          const infoParams = new URLSearchParams({
+            host: detected.host,
+            hid: bookid,
           });
+          const { res: infoRes, origin } = await this.fetchWithFailover(
+            `/mobile/bookinfo.php?${infoParams.toString()}`,
+            candidateOrigin => ({
+              headers: {
+                'x-stv-transport': 'app',
+                'x-requested-with': 'com.sangtacviet.mobilereader',
+                Referer: `${candidateOrigin}${path}`,
+              },
+            }),
+          );
           const infoJson = await infoRes.json();
           if (infoJson?.code === 100 && infoJson.book) {
             const b = infoJson.book;
             name = (b.tname || b.name || name).trim();
             if (b.thumb) {
               cover = this.fixCoverUrl(
-                b.thumb.startsWith('http') ? b.thumb : `${this.site}${b.thumb}`,
+                b.thumb.startsWith('http') ? b.thumb : `${origin}${b.thumb}`,
               );
             }
           }
@@ -1054,19 +1242,23 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         return [{ name, cover, path }];
       }
     }
-    const url = new URL(`${this.site}/io/searchtp/searchBooks`);
-    url.searchParams.set('find', searchTerm); // Tìm trong mô tả
-    url.searchParams.set('findinname', searchTerm); // Tìm tên truyện
-    url.searchParams.set('minc', '0');
-    url.searchParams.set('sort', '');
-    url.searchParams.set('tag', '');
-    url.searchParams.set('p', String(pageNo));
-    const html = await fetchText(url.toString());
+    const params = new URLSearchParams({
+      find: searchTerm,
+      findinname: searchTerm,
+      minc: '0',
+      sort: '',
+      tag: '',
+      p: String(pageNo),
+    });
+    const html = await this.fetchTextWithFailover(
+      `/io/searchtp/searchBooks?${params.toString()}`,
+    );
     return this.parseNovelsFromHTML(html);
   }
 
   resolveUrl(path: string, isNovel?: boolean): string {
-    return this.site + path;
+    if (/^https?:\/\//i.test(path)) return path;
+    return `${this.currentSite}${path.startsWith('/') ? path : `/${path}`}`;
   }
 }
 

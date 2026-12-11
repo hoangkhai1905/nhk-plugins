@@ -45,6 +45,8 @@ type ComicDetail = {
   type?: string;
   genres?: { id: string; name: string }[];
   other_names?: string | null;
+  total_views?: number;
+  followers?: number;
   chapters?: {
     id: number;
     name: string;
@@ -65,11 +67,24 @@ class TruyenKiraPlugin implements Plugin.PluginBase {
   name = 'TruyenKira';
   site = SITE;
   icon = 'icon.png';
-  version = '1.0.3';
+  version = '1.0.4';
   webStorageUtilized = true;
   customCSS = 'style.css';
   customJS = 'index.js';
   filters = filters;
+
+  pluginSettings: Plugin.PluginSettings = {
+    showRatingInSummary: {
+      value: true,
+      label: 'Hiển thị thống kê & bình luận trong mô tả',
+      type: 'Switch',
+    },
+  };
+
+  private get showRatingInSummary(): boolean {
+    const val = storage.get('showRatingInSummary');
+    return val === undefined || val === null ? true : Boolean(val);
+  }
 
   private readonly requestHeaders = {
     Accept: 'application/json',
@@ -252,12 +267,59 @@ class TruyenKiraPlugin implements Plugin.PluginBase {
     const slug = novelPath.replace(/^\/+/, '').replace(/^comics\//, '');
     const data = await this.fetchJson<ComicDetail>(`${API}/comics/${slug}`);
 
+    const baseSummary = data.description || '';
+    let summary = baseSummary;
+    if (this.showRatingInSummary) {
+      const infoLines: string[] = [];
+      const statParts: string[] = [];
+      if (data.followers != null) {
+        statParts.push(
+          `❤️ ${Number(data.followers).toLocaleString('vi-VN')} theo dõi`,
+        );
+      }
+      if (data.total_views != null) {
+        statParts.push(
+          `👁️ ${Number(data.total_views).toLocaleString('vi-VN')} lượt xem`,
+        );
+      }
+      if (statParts.length > 0) infoLines.push(statParts.join(' · '));
+
+      const commentsJson = await this.fetchJson<{
+        comments?: {
+          username?: string;
+          display_name?: string;
+          chapter?: string;
+          content?: string;
+        }[];
+      }>(`${API}/comics/${data.id}/comments?page=1`).catch(() => null);
+
+      const comments = (commentsJson?.comments || []).slice(0, 5);
+      if (comments.length > 0) {
+        infoLines.push('💬 Bình luận:');
+        for (const c of comments) {
+          const user = c.display_name || c.username || 'Độc giả';
+          const chap = c.chapter ? ` (${c.chapter})` : '';
+          const text = String(c.content || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 180);
+          if (text) infoLines.push(`• ${user}${chap}: ${text}`);
+        }
+      }
+
+      if (infoLines.length > 0) {
+        summary = [baseSummary, `───────\n${infoLines.join('\n')}`]
+          .filter(Boolean)
+          .join('\n\n');
+      }
+    }
+
     const novel: Plugin.SourceNovel = {
       path: `/comics/${data.id}`,
       name: data.title,
       cover: data.thumbnail || undefined,
       author: data.author?.name || data.authors || '',
-      summary: data.description || '',
+      summary,
       genres: (data.genres || []).map(g => g.name).join(','),
       status: this.mapStatus(data.status),
     };

@@ -70,6 +70,9 @@ type WattpadStory = {
   description?: string;
   tags?: string[];
   completed?: boolean;
+  voteCount?: number;
+  readCount?: number;
+  commentCount?: number;
   language?: { id?: number | string; name?: string };
   user?: { name?: string };
   parts?: WattpadPart[];
@@ -206,7 +209,7 @@ class WattpadPlugin implements Plugin.PluginBase {
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.6';
+  version = '1.0.7';
 
   pluginSettings: Plugin.PluginSettings = {
     username: {
@@ -214,6 +217,11 @@ class WattpadPlugin implements Plugin.PluginBase {
       label:
         'Tên tài khoản Wattpad (tùy chọn — bỏ trống nếu đã đăng nhập WebView)',
       type: 'Text',
+    },
+    showRatingInSummary: {
+      value: true,
+      label: 'Hiện lượt xem, bình chọn & bình luận trong tóm tắt',
+      type: 'Switch',
     },
   };
 
@@ -433,12 +441,34 @@ class WattpadPlugin implements Plugin.PluginBase {
         ...(part.createDate ? { releaseTime: part.createDate } : {}),
       }));
 
+    const statParts: string[] = [];
+    if (storage.get('showRatingInSummary') !== false) {
+      if (typeof story.readCount === 'number' && story.readCount > 0) {
+        statParts.push(
+          `👁️ ${story.readCount.toLocaleString('en-US')} lượt đọc`,
+        );
+      }
+      if (typeof story.voteCount === 'number' && story.voteCount > 0) {
+        statParts.push(
+          `⭐ ${story.voteCount.toLocaleString('en-US')} bình chọn`,
+        );
+      }
+      if (typeof story.commentCount === 'number' && story.commentCount > 0) {
+        statParts.push(
+          `💬 ${story.commentCount.toLocaleString('en-US')} bình luận`,
+        );
+      }
+    }
+    const summary = [statParts.join(' · '), story.description || '']
+      .filter(Boolean)
+      .join('\n\n');
+
     return {
       name: story.title ?? storyId,
       path: String(story.id),
       cover: story.cover || undefined,
       author: story.user?.name,
-      summary: story.description,
+      summary: summary || undefined,
       genres: Array.isArray(story.tags) ? story.tags.join(', ') : undefined,
       status: story.completed ? NovelStatus.Completed : NovelStatus.Ongoing,
       chapters,

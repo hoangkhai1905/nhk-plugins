@@ -54,6 +54,9 @@ type WattpadStory = {
   description?: string;
   tags?: string[];
   completed?: boolean;
+  voteCount?: number;
+  readCount?: number;
+  commentCount?: number;
   language?: { id?: number | string; name?: string };
   user?: { name?: string };
   parts?: WattpadPart[];
@@ -144,7 +147,7 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
   name = 'Wattpad';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.1';
+  version = '1.0.2';
 
   pluginSettings: Plugin.PluginSettings = {
     username: {
@@ -152,6 +155,11 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
       label:
         'Usuario de Wattpad (opcional — déjalo vacío si ya iniciaste sesión en WebView)',
       type: 'Text',
+    },
+    showRatingInSummary: {
+      value: true,
+      label: 'Mostrar lecturas, votos y comentarios en la sinopsis',
+      type: 'Switch',
     },
   };
 
@@ -352,12 +360,37 @@ class WattpadSpanishPlugin implements Plugin.PluginBase {
         ...(part.createDate ? { releaseTime: part.createDate } : {}),
       }));
 
+    const statParts: string[] = [];
+    if (storage.get('showRatingInSummary') !== false) {
+      if (typeof response.readCount === 'number' && response.readCount > 0) {
+        statParts.push(
+          `👁️ ${response.readCount.toLocaleString('en-US')} lecturas`,
+        );
+      }
+      if (typeof response.voteCount === 'number' && response.voteCount > 0) {
+        statParts.push(
+          `⭐ ${response.voteCount.toLocaleString('en-US')} votos`,
+        );
+      }
+      if (
+        typeof response.commentCount === 'number' &&
+        response.commentCount > 0
+      ) {
+        statParts.push(
+          `💬 ${response.commentCount.toLocaleString('en-US')} comentarios`,
+        );
+      }
+    }
+    const summary = [statParts.join(' · '), response.description || '']
+      .filter(Boolean)
+      .join('\n\n');
+
     return {
       name: response.title ?? storyId,
       path: String(response.id),
       cover: response.cover || undefined,
       author: response.user?.name,
-      summary: response.description,
+      summary: summary || undefined,
       genres: Array.isArray(response.tags)
         ? response.tags.join(', ')
         : undefined,

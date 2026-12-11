@@ -95,7 +95,19 @@ class YuriNekoPlugin implements Plugin.PluginBase {
   name = 'YuriNeko';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.3';
+  version = '1.0.4';
+
+  pluginSettings: Plugin.PluginSettings = {
+    showRatingInSummary: {
+      value: true,
+      label: 'Hiện điểm đánh giá trong tóm tắt',
+      type: 'Switch',
+    },
+  };
+
+  get showRatingInSummary(): boolean {
+    return storage.get('showRatingInSummary') !== false;
+  }
   webStorageUtilized = true;
 
   customCSS = 'style.css';
@@ -310,14 +322,22 @@ class YuriNekoPlugin implements Plugin.PluginBase {
         return item;
       });
 
+    const baseSummary =
+      (details.alternativeTitles?.length
+        ? `Tên khác: ${details.alternativeTitles.join(', ')}\n\n`
+        : '') + (details.description ? stripHtml(details.description) : '');
+    const ratingHeader =
+      this.showRatingInSummary &&
+      typeof details.averageRating === 'number' &&
+      details.averageRating > 0
+        ? `⭐ ${details.averageRating.toFixed(1)}/5`
+        : '';
+
     return {
       path: novelPath.startsWith('/') ? novelPath : `/${novelPath}`,
       name: details.title,
       cover: coverUrl(details.thumbnailUrl),
-      summary:
-        (details.alternativeTitles?.length
-          ? `Tên khác: ${details.alternativeTitles.join(', ')}\n\n`
-          : '') + (details.description ? stripHtml(details.description) : ''),
+      summary: [ratingHeader, baseSummary].filter(Boolean).join('\n\n'),
       author: details.linkedAuthors?.map(a => a.name).join(', ') || '',
       artist: details.linkedArtists?.map(a => a.name).join(', ') || '',
       genres: details.tags?.map(t => t.name).join(',') || '',

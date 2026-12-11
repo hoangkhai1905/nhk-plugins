@@ -49,7 +49,7 @@ class DocLNPlugin implements Plugin.PluginBase {
   name = 'DocLN';
   icon = 'icon.png';
   site = 'https://docln.sbs';
-  version = '1.0.2';
+  version = '1.0.3';
   filters = filters;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -62,6 +62,11 @@ class DocLNPlugin implements Plugin.PluginBase {
     showTitleInfo: {
       value: false,
       label: 'Hiển thị tên Volume và Chương ở đầu nội dung',
+      type: 'Switch',
+    },
+    showRatingInSummary: {
+      value: true,
+      label: 'Hiển thị đánh giá & bình luận nổi bật trong mô tả',
       type: 'Switch',
     },
   };
@@ -78,6 +83,11 @@ class DocLNPlugin implements Plugin.PluginBase {
 
   private get showTitleInfo(): boolean {
     return Boolean(storage.get('showTitleInfo'));
+  }
+
+  private get showRatingInSummary(): boolean {
+    const val = storage.get('showRatingInSummary');
+    return val === undefined || val === null ? true : Boolean(val);
   }
 
   private async loadDocumentWithResponse(
@@ -321,11 +331,62 @@ class DocLNPlugin implements Plugin.PluginBase {
       coverEl.attr('data-bg') ||
       coverEl.attr('style')?.match(/url\(['"]?(.*?)['"]?\)/i)?.[1];
 
-    const summary = $('.summary-content p')
+    const baseSummary = $('.summary-content p')
       .map((_, el) => $(el).text().trim())
       .get()
       .filter(Boolean)
       .join('\n');
+
+    let summary = baseSummary;
+    if (this.showRatingInSummary) {
+      const infoLines: string[] = [];
+      $('.statistic-list .statistic-item').each((_, el) => {
+        const label = $(el).find('.statistic-name').first().text().trim();
+        const val = $(el)
+          .find('.statistic-value')
+          .first()
+          .text()
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!label || !val) return;
+        if (/đánh giá/i.test(label)) {
+          infoLines.push(`⭐ Đánh giá: ${val}`);
+        } else if (/lượt xem/i.test(label)) {
+          infoLines.push(`👁️ Lượt xem: ${val}`);
+        }
+      });
+
+      const comments: string[] = [];
+      $('.ln-comment-item')
+        .slice(0, 5)
+        .each((_, el) => {
+          const user = $(el)
+            .find('.ln-username')
+            .first()
+            .text()
+            .replace(/\s+/g, ' ')
+            .trim();
+          const content = $(el)
+            .find('.ln-comment-content [data-comment-content]')
+            .first()
+            .text()
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 180);
+          if (content) {
+            comments.push(`• ${user || 'Độc giả'}: ${content}`);
+          }
+        });
+      if (comments.length > 0) {
+        infoLines.push('💬 Bình luận nổi bật:', ...comments);
+      }
+
+      if (infoLines.length > 0) {
+        summary = [baseSummary, `───────\n${infoLines.join('\n')}`]
+          .filter(Boolean)
+          .join('\n\n');
+      }
+    }
 
     const seriesType = $('.series-type').first().text().trim();
     const genreList = $('.series-gernes .series-gerne-item')
