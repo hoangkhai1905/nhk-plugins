@@ -732,7 +732,7 @@ class GoogleDrivePlugin implements Plugin.PagePlugin {
   name = 'Google Drive';
   icon = 'icon.png';
   site = SITE;
-  version = '1.5.1';
+  version = '1.5.2';
   filters = filters;
 
   private splitCache = new Map<string, { title: string; content: string }[]>();
@@ -1119,15 +1119,23 @@ class GoogleDrivePlugin implements Plugin.PagePlugin {
         this.buildHeaders(),
         isBinary,
       );
-      if (!res.ok) {
+      if (res.ok) {
+        return {
+          bytes: res.bytes,
+          isHtml: kind === 'html' || res.contentType.includes('text/html'),
+        };
+      }
+      // An API key alone often gets 403 on alt=media (download quota / abuse checks)
+      // even for public files; the public download link below still works. Only a
+      // private-Drive access token has no fallback.
+      if (accessToken) {
+        const reason = (utf8Decoder.decode(res.bytes.subarray(0, 2000)).match(
+          /"message"\s*:\s*"([^"]+)"/,
+        ) || [])[1];
         throw new Error(
-          `Không thể tải file từ Drive API (HTTP ${res.status}).`,
+          `Không thể tải file từ Drive API (HTTP ${res.status}${reason ? `: ${reason}` : ''}).`,
         );
       }
-      return {
-        bytes: res.bytes,
-        isHtml: kind === 'html' || res.contentType.includes('text/html'),
-      };
     }
 
     const downloadUrl = `${SITE}/uc?export=download&id=${encodeURIComponent(id)}`;
