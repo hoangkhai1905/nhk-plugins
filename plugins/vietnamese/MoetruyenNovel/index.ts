@@ -156,7 +156,7 @@ class MoetruyenNovelPlugin implements Plugin.PluginBase {
   name = 'Moetruyen Novel';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.7';
+  version = '1.0.8';
   filters = filters;
 
   private async fetchUserBookmarks(
@@ -263,11 +263,17 @@ class MoetruyenNovelPlugin implements Plugin.PluginBase {
       .filter(Number.isFinite);
     const chapters = parseChapters($);
     const totalPages = Math.max(1, ...pages);
-    for (let page = 2; page <= totalPages; page++) {
-      const url = new URL(novelPath, this.site);
-      url.searchParams.set('chapterPage', String(page));
-      const pageHtml = await fetchText(url.toString());
-      chapters.push(...parseChapters(load(pageHtml)));
+    // Fetch remaining chapter pages 4 at a time instead of one by one; order is kept.
+    for (let start = 2; start <= totalPages; start += 4) {
+      const batch = [];
+      for (let page = start; page <= Math.min(start + 3, totalPages); page++) {
+        const url = new URL(novelPath, this.site);
+        url.searchParams.set('chapterPage', String(page));
+        batch.push(fetchText(url.toString()));
+      }
+      for (const pageHtml of await Promise.all(batch)) {
+        chapters.push(...parseChapters(load(pageHtml)));
+      }
     }
     const siteDescription = $('[data-description-content]').text().trim();
     const alternateTitleValue = $('.manga-detail-meta-line')

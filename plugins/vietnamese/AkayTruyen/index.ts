@@ -8,7 +8,7 @@ import { Plugin } from '@/types/plugin';
 class AkayTruyenPlugin implements Plugin.PagePlugin {
   id = 'akaytruyen.com';
   name = 'AkayTruyen';
-  version = '1.0.6';
+  version = '1.0.7';
   icon = 'favicon.png';
   site = 'https://akaytruyen.com';
 
@@ -71,7 +71,10 @@ class AkayTruyenPlugin implements Plugin.PagePlugin {
       status = NovelStatus.Completed;
     }
 
-    const name = $('h3.story-name').text() || '';
+    // Title moved from h3.story-name to h1.h3.story-name; keep og:title as a fallback.
+    const name =
+      $('.story-name').first().text().trim() ||
+      ($('meta[property="og:title"]').attr('content') || '').trim();
     const cover = $('meta[property="og:image"]').attr('content') || '';
     const summary = $('.story-detail__top--desc.px-3').text() || '';
 

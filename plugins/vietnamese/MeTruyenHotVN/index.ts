@@ -23,7 +23,7 @@ class MeTruyenHotVN implements Plugin.PagePlugin {
   name = 'Mê Truyện Hot VN';
   icon = 'icon.png';
   site = 'https://metruyenhot.fit';
-  version = '1.0.1';
+  version = '1.0.2';
 
   filters = {
     list: {
@@ -100,6 +100,19 @@ class MeTruyenHotVN implements Plugin.PagePlugin {
       const link = $(row).find('.name .book-name').first();
       add(link.attr('href'), link.text());
     });
+    // Search results now use a grid (<div class="col-xs-4"> cards with .name-book).
+    // Only fall back to it so listing pages keep their current items.
+    if (novels.length === 0) {
+      $('.grid-items [class*="col-"]').each((_, item) => {
+        const link = $(item).find('a[href]').first();
+        const image = $(item).find('img.image-book').first();
+        add(
+          link.attr('href'),
+          $(item).find('.name-book').first().text() || link.attr('title'),
+          image.attr('data-src') || image.attr('src'),
+        );
+      });
+    }
     return novels;
   }
 

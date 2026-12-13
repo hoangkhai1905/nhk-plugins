@@ -95,7 +95,7 @@ class YuriNekoPlugin implements Plugin.PluginBase {
   name = 'YuriNeko';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.4';
+  version = '1.0.5';
 
   pluginSettings: Plugin.PluginSettings = {
     showRatingInSummary: {
@@ -257,12 +257,17 @@ class YuriNekoPlugin implements Plugin.PluginBase {
     );
     const pageCount = first.totalPages ?? first.lastPage ?? 1;
     const pages = [first];
-    for (let page = 2; page <= pageCount; page++) {
-      pages.push(
-        await this.apiJson<ChapterListDto>(
-          `/chapters/${mangaId}?page=${page}&limit=${CHAPTER_LIMIT}&sort=desc`,
-        ),
-      );
+    // Fetch remaining pages 4 at a time instead of one by one; order is kept.
+    for (let start = 2; start <= pageCount; start += 4) {
+      const batch = [];
+      for (let page = start; page <= Math.min(start + 3, pageCount); page++) {
+        batch.push(
+          this.apiJson<ChapterListDto>(
+            `/chapters/${mangaId}?page=${page}&limit=${CHAPTER_LIMIT}&sort=desc`,
+          ),
+        );
+      }
+      pages.push(...(await Promise.all(batch)));
     }
     for (const payload of pages) {
       for (const chapter of payload.data) {

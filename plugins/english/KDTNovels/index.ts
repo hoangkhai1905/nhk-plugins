@@ -95,7 +95,7 @@ class KDTNovelsPlugin implements Plugin.PluginBase {
   name = 'KDT Novels';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.2';
+  version = '1.0.3';
   customJS = 'reader.js';
   customCSS = 'reader.css';
 
@@ -191,11 +191,12 @@ class KDTNovelsPlugin implements Plugin.PluginBase {
     $('a.group[href^="/series/"]').each((_, el) => {
       const card = $(el);
       const title = card.find('h3');
-      novels.push({
-        name: title.attr('title') || title.text().trim(),
-        path: (card.attr('href') || '').slice(1),
-        cover: this.absolute(card.find('img').attr('src')),
-      });
+      const img = card.find('img');
+      // Streamed (Suspense) cards render the <h3> later; the cover alt still holds the title.
+      const name = (title.attr('title') || title.text() || img.attr('alt') || '').trim();
+      const path = (card.attr('href') || '').slice(1);
+      if (!name || !path) return;
+      novels.push({ name, path, cover: this.absolute(img.attr('src')) });
     });
     return novels;
   }
