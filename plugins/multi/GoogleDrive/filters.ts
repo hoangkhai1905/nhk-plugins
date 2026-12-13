@@ -12,7 +12,7 @@ export default {
   groupBy: {
     type: FilterTypes.Picker,
     label: 'Cách hiển thị đầu truyện',
-    value: 'files',
+    value: 'folders',
     options: [
       {
         label: '📄 Mỗi file là 1 đầu truyện (Quét tất cả thư mục con)',
