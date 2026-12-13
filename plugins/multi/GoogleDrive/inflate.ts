@@ -67,11 +67,20 @@ class BitReader {
   bytePos = 0;
   bitBuf = 0;
   bitCount = 0;
+  private eofPadBytes = 0;
   constructor(private readonly data: Uint8Array) {}
 
   readBits(n: number): number {
     while (this.bitCount < n) {
-      const next = this.bytePos < this.data.length ? this.data[this.bytePos++] : 0;
+      let next = 0;
+      if (this.bytePos < this.data.length) {
+        next = this.data[this.bytePos++];
+      } else {
+        this.eofPadBytes++;
+        if (this.eofPadBytes > 2) {
+          throw new Error('Unexpected end of deflate stream');
+        }
+      }
       this.bitBuf |= next << this.bitCount;
       this.bitCount += 8;
     }

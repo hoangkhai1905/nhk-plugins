@@ -9,21 +9,33 @@ export default {
     label: 'Link hoặc ID thư mục Google Drive (ghi đè cài đặt mặc định)',
     value: '',
   },
+  groupBy: {
+    type: FilterTypes.Picker,
+    label: 'Cách hiển thị đầu truyện',
+    value: 'files',
+    options: [
+      {
+        label: '📄 Mỗi file là 1 đầu truyện (Quét tất cả thư mục con)',
+        value: 'files',
+      },
+      {
+        label: '📁 Mỗi thư mục cấp 1 là 1 đầu truyện (Gom file trong thư mục)',
+        value: 'folders',
+      },
+    ],
+  },
   itemType: {
     type: FilterTypes.Picker,
-    label: 'Loại mục hiển thị',
+    label: 'Lọc định dạng file',
     value: 'all',
     options: [
       {
-        label: 'Tất cả (Thư mục truyện + .txt/.html/Docs/.docx/.epub/.pdf)',
+        label: 'Tất cả (.epub, .pdf, Google Docs, .docx, .txt, .html)',
         value: 'all',
       },
-      { label: 'Chỉ Thư mục con (Mỗi thư mục = 1 truyện)', value: 'folders' },
-      {
-        label:
-          'Chỉ File trực tiếp (.txt / .md / .html / Docs / .docx / .epub / .pdf)',
-        value: 'files',
-      },
+      { label: 'Chỉ file .epub', value: 'epub' },
+      { label: 'Chỉ file .pdf', value: 'pdf' },
+      { label: 'Chỉ Google Docs / .docx / .txt / .html', value: 'docs' },
     ],
   },
   sortBy: {

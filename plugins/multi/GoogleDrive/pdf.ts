@@ -32,17 +32,24 @@ const WIN_ANSI_HIGH: Record<number, string> = {
   0x9C: '\u0153', 0x9E: '\u017E', 0x9F: '\u0178',
 };
 
+const BYTE_TO_LATIN1: string[] = (() => {
+  const table: string[] = [];
+  for (let i = 0; i < 256; i++) {
+    table.push(String.fromCharCode(i));
+  }
+  return table;
+})();
+
 function bytesToLatin1(bytes: Uint8Array): string {
-  // Chunked conversion avoids call-stack limits while preserving byte 0..255 -> charCode 0..255
   const chunks: string[] = [];
-  const step = 32768;
+  const step = 16384;
   for (let i = 0; i < bytes.length; i += step) {
     const end = Math.min(i + step, bytes.length);
-    let s = '';
+    const chars = new Array<string>(end - i);
     for (let j = i; j < end; j++) {
-      s += String.fromCharCode(bytes[j]);
+      chars[j - i] = BYTE_TO_LATIN1[bytes[j]];
     }
-    chunks.push(s);
+    chunks.push(chars.join(''));
   }
   return chunks.join('');
 }
@@ -170,6 +177,7 @@ function parsePdfObjects(pdfBytes: Uint8Array): Map<number, PdfObject> {
 
       // Check explicit /Length if numeric, else scan bytes for endstream
       let endStreamPos = -1;
+      let usedDeclaredLength = false;
       const lenMatch = dict.match(/\/Length\s+(\d+)(?!\s+\d+\s+R)/);
       if (lenMatch) {
         const declared = Number(lenMatch[1]);
@@ -179,6 +187,7 @@ function parsePdfObjects(pdfBytes: Uint8Array): Map<number, PdfObject> {
           indexOfAscii(pdfBytes, 'endstream', dataStart + declared, dataStart + declared + 16) >= 0
         ) {
           endStreamPos = dataStart + declared;
+          usedDeclaredLength = true;
         }
       }
       if (endStreamPos < 0) {
@@ -186,8 +195,10 @@ function parsePdfObjects(pdfBytes: Uint8Array): Map<number, PdfObject> {
       }
       if (endStreamPos >= dataStart) {
         let trimmedEnd = endStreamPos;
-        if (trimmedEnd > dataStart && pdfBytes[trimmedEnd - 1] === 0x0a) trimmedEnd--;
-        if (trimmedEnd > dataStart && pdfBytes[trimmedEnd - 1] === 0x0d) trimmedEnd--;
+        if (!usedDeclaredLength) {
+          if (trimmedEnd > dataStart && pdfBytes[trimmedEnd - 1] === 0x0a) trimmedEnd--;
+          if (trimmedEnd > dataStart && pdfBytes[trimmedEnd - 1] === 0x0d) trimmedEnd--;
+        }
         objects.set(objId, {
           dict,
           streamRaw: pdfBytes.subarray(dataStart, trimmedEnd),
@@ -503,7 +514,7 @@ function extractTextFromContentStream(
       pendingStrings.push({ bytes: readHexBytesToken(), isHex: true });
       continue;
     }
-    if (b === 0x3e /* '>' */) {
+    if (b === 0x3e || b === 0x29 || b === 0x5d /* '>' | ')' | ']' */) {
       i++;
       continue;
     }
@@ -578,6 +589,10 @@ function extractTextFromContentStream(
     // Token (number or operator)
     const start = i;
     while (i < n && !isWhitespace(bytes[i]) && !isDelimiter(bytes[i])) i++;
+    if (i === start) {
+      i++;
+      continue;
+    }
     const tok = bytesToLatin1(bytes.subarray(start, i));
     const maybeNum = Number(tok);
     if (tok !== '' && !Number.isNaN(maybeNum)) {

@@ -177,76 +177,239 @@ function splitHtmlByHeadings(
     }
   }
 
-  if (!targetSelector) {
-    const clean = (container.html() || rawHtml).trim();
-    return [{ title: fallbackTitle, html: clean || '<p>(Trống)</p>' }];
-  }
-
   const sections: { title: string; html: string }[] = [];
-  let curTitle = '';
-  let curParts: string[] = [];
-  let curTextLen = 0;
+  if (targetSelector) {
+    let curTitle = '';
+    let curParts: string[] = [];
+    let curTextLen = 0;
 
-  const flush = (isPreface: boolean) => {
-    if (curParts.length === 0) return;
-    const joined = curParts.join('\n');
-    const plain = parseHTML(`<div>${joined}</div>`)
-      .text()
-      .replace(/\s+/g, ' ')
-      .trim();
-    const hasImage = /<img\b/i.test(joined);
-    if (isPreface) {
-      if (plain.length >= 60 && !looksLikeTocBlock(plain)) {
-        sections.push({ title: 'Mở đầu / Giới thiệu', html: joined });
-      }
-    } else if (plain.length >= 15 || hasImage) {
-      sections.push({
-        title: curTitle || `Phần ${sections.length + 1}`,
-        html: joined,
-      });
-    }
-    curParts = [];
-    curTextLen = 0;
-  };
-
-  for (const child of children) {
-    const $c = $(child);
-    const isHeadingNode = $c.is(targetSelector);
-    const nestedHeading = !isHeadingNode
-      ? $c.find(targetSelector).first()
-      : null;
-
-    if (isHeadingNode || (nestedHeading && nestedHeading.length > 0)) {
-      const headingText = (isHeadingNode ? $c : nestedHeading!)
+    const flush = (isPreface: boolean) => {
+      if (curParts.length === 0) return;
+      const joined = curParts.join('\n');
+      const plain = parseHTML(`<div>${joined}</div>`)
         .text()
         .replace(/\s+/g, ' ')
         .trim();
-      if (headingText) {
-        if (curTitle === '') {
-          flush(true);
-        } else {
-          flush(false);
+      const hasImage = /<img\b/i.test(joined);
+      if (isPreface) {
+        if (plain.length >= 60 && !looksLikeTocBlock(plain)) {
+          sections.push({ title: 'Mở đầu / Giới thiệu', html: joined });
         }
-        curTitle = headingText;
-        curParts.push($.html(child));
-        continue;
+      } else if (plain.length >= 15 || hasImage) {
+        sections.push({
+          title: curTitle || `Phần ${sections.length + 1}`,
+          html: joined,
+        });
       }
+      curParts = [];
+      curTextLen = 0;
+    };
+
+    for (const child of children) {
+      const $c = $(child);
+      const isHeadingNode = $c.is(targetSelector);
+      const nestedHeading = !isHeadingNode
+        ? $c.find(targetSelector).first()
+        : null;
+
+      if (isHeadingNode || (nestedHeading && nestedHeading.length > 0)) {
+        const headingText = (isHeadingNode ? $c : nestedHeading!)
+          .text()
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (headingText) {
+          if (curTitle === '') {
+            flush(true);
+          } else {
+            flush(false);
+          }
+          curTitle = headingText;
+          curParts.push($.html(child));
+          continue;
+        }
+      }
+
+      const nodeText = $c.text().replace(/\s+/g, ' ').trim();
+      curParts.push($.html(child));
+      curTextLen += nodeText.length;
     }
 
-    const nodeText = $c.text().replace(/\s+/g, ' ').trim();
-    curParts.push($.html(child));
-    curTextLen += nodeText.length;
-  }
-
-  if (curParts.length > 0 && (curTitle !== '' || curTextLen > 0)) {
-    flush(curTitle === '');
+    if (curParts.length > 0 && (curTitle !== '' || curTextLen > 0)) {
+      flush(curTitle === '');
+    }
   }
 
   if (sections.length === 0) {
+    // Fallback for long docs without h1..h4 tags: check standalone Chapter/Bold markers or split by size
+    const chapterMarkers: number[] = [];
+    const boldMarkers: number[] = [];
+    for (let i = 0; i < children.length; i++) {
+      const $c = $(children[i]);
+      const txt = $c.text().replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 90) continue;
+      if (/^(?:Chapter|Chương|Hồi|Quyển|Phần|Part|Ep(?:isode)?)\s+\d+(?:[^\n]{0,70})?$/i.test(txt)) {
+        chapterMarkers.push(i);
+      } else if (
+        txt.length <= 70 &&
+        $c.is('p') &&
+        ($c.find('b, strong').text().replace(/\s+/g, ' ').trim() === txt ||
+          /font-weight:\s*(?:700|bold)/i.test($c.find('span').attr('style') || ''))
+      ) {
+        boldMarkers.push(i);
+      }
+    }
+
+    const chosenMarkers =
+      chapterMarkers.length >= 2
+        ? chapterMarkers
+        : boldMarkers.length >= 3
+          ? boldMarkers
+          : [];
+
+    if (chosenMarkers.length >= 2) {
+      const markerSections: { title: string; html: string }[] = [];
+      if (chosenMarkers[0] > 0) {
+        const pre = children.slice(0, chosenMarkers[0]).map(el => $.html(el)).join('\n');
+        const preText = parseHTML(`<div>${pre}</div>`).text().replace(/\s+/g, ' ').trim();
+        if (preText.length >= 60 && !looksLikeTocBlock(preText)) {
+          markerSections.push({ title: 'Mở đầu / Giới thiệu', html: pre });
+        }
+      }
+      for (let m = 0; m < chosenMarkers.length; m++) {
+        const start = chosenMarkers[m];
+        const end = m + 1 < chosenMarkers.length ? chosenMarkers[m + 1] : children.length;
+        const secTitle = $(children[start]).text().replace(/\s+/g, ' ').trim() || `Phần ${markerSections.length + 1}`;
+        const secHtml = children.slice(start, end).map(el => $.html(el)).join('\n');
+        if (secHtml.trim()) markerSections.push({ title: secTitle, html: secHtml });
+      }
+      if (markerSections.length >= 2) return markerSections;
+    }
+
+    // Chunk oversized HTML docs (~22,000 text chars per part) on element boundaries
+    const fullTextLen = container.text().replace(/\s+/g, ' ').trim().length;
+    if (fullTextLen > 28000 && children.length > 10) {
+      const chunked: { title: string; html: string }[] = [];
+      let curHtml: string[] = [];
+      let curChars = 0;
+      for (const child of children) {
+        const chHtml = $.html(child);
+        const chLen = $(child).text().length;
+        if (curHtml.length > 0 && curChars + chLen > 22000) {
+          chunked.push({ title: `Phần ${chunked.length + 1}`, html: curHtml.join('\n') });
+          curHtml = [];
+          curChars = 0;
+        }
+        curHtml.push(chHtml);
+        curChars += chLen;
+      }
+      if (curHtml.length > 0) {
+        chunked.push({ title: `Phần ${chunked.length + 1}`, html: curHtml.join('\n') });
+      }
+      if (chunked.length >= 2) return chunked;
+    }
+
     const clean = (container.html() || rawHtml).trim();
     return [{ title: fallbackTitle, html: clean || '<p>(Trống)</p>' }];
   }
   return sections;
+}
+
+type RawBinaryResponse = {
+  ok: boolean;
+  status: number;
+  url: string;
+  contentType: string;
+  bytes: Uint8Array;
+};
+
+function base64ToUint8Array(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function hasUtf8ReplacementCorruption(bytes: Uint8Array): boolean {
+  const scanLen = Math.min(bytes.length - 3, 2048);
+  let hits = 0;
+  for (let i = 0; i <= scanLen; i++) {
+    if (bytes[i] === 0xef && bytes[i + 1] === 0xbf && bytes[i + 2] === 0xbd) {
+      hits++;
+      if (hits >= 3) return true;
+    }
+  }
+  return false;
+}
+
+function readBlobViaFileReader(blob: Blob): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('FileReader error reading binary blob'));
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result === 'string') {
+        const comma = result.indexOf(',');
+        resolve(base64ToUint8Array(comma >= 0 ? result.slice(comma + 1) : result));
+      } else if (result instanceof ArrayBuffer) {
+        resolve(new Uint8Array(result));
+      } else {
+        reject(new Error('Unsupported FileReader result'));
+      }
+    };
+    if (typeof reader.readAsArrayBuffer === 'function') {
+      reader.readAsArrayBuffer(blob);
+    } else {
+      reader.readAsDataURL(blob);
+    }
+  });
+}
+
+function fetchViaXhr(
+  url: string,
+  headers: Record<string, string>,
+  mode: 'arraybuffer' | 'blob',
+): Promise<RawBinaryResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', url, true);
+    xhr.responseType = mode;
+    for (const [k, v] of Object.entries(headers)) {
+      try {
+        xhr.setRequestHeader(k, v);
+      } catch {
+        // Ignore restricted headers in browser/webview runtimes
+      }
+    }
+    xhr.onerror = () => reject(new Error(`XHR network error (${url})`));
+    xhr.ontimeout = () => reject(new Error(`XHR timeout (${url})`));
+    xhr.onload = async () => {
+      try {
+        const status = xhr.status || 200;
+        const ok = status >= 200 && status < 300;
+        const finalUrl = xhr.responseURL || url;
+        const contentType =
+          (xhr.getResponseHeader('content-type') || '').toLowerCase();
+        let bytes: Uint8Array;
+        if (mode === 'arraybuffer' && xhr.response instanceof ArrayBuffer) {
+          bytes = new Uint8Array(xhr.response);
+        } else if (xhr.response instanceof Blob) {
+          bytes = await readBlobViaFileReader(xhr.response);
+        } else if (typeof xhr.responseText === 'string') {
+          const t = xhr.responseText;
+          bytes = new Uint8Array(t.length);
+          for (let i = 0; i < t.length; i++) bytes[i] = t.charCodeAt(i) & 0xff;
+        } else {
+          bytes = new Uint8Array(0);
+        }
+        resolve({ ok, status, url: finalUrl, contentType, bytes });
+      } catch (err) {
+        reject(err);
+      }
+    };
+    xhr.send();
+  });
 }
 
 async function readResponseBytes(res: Response): Promise<Uint8Array> {
@@ -254,16 +417,87 @@ async function readResponseBytes(res: Response): Promise<Uint8Array> {
     const ab = await res.arrayBuffer();
     if (ab && ab.byteLength > 0) return new Uint8Array(ab);
   }
-  if (typeof res.blob === 'function') {
+  if (typeof res.blob === 'function' && typeof FileReader !== 'undefined') {
     const blob = await res.blob();
-    if (blob && typeof blob.arrayBuffer === 'function') {
-      return new Uint8Array(await blob.arrayBuffer());
+    if (blob && blob.size > 0) {
+      return readBlobViaFileReader(blob);
     }
   }
   const text = await res.text();
   const out = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0xff;
   return out;
+}
+
+async function fetchRawHttp(
+  url: string,
+  headers: Record<string, string>,
+  isBinary: boolean,
+): Promise<RawBinaryResponse> {
+  const inElectron =
+    typeof window !== 'undefined' &&
+    Boolean((window as { electronAPI?: unknown }).electronAPI);
+
+  const tryXhrAndGlobalFetch = async (): Promise<RawBinaryResponse | null> => {
+    if (typeof XMLHttpRequest !== 'undefined') {
+      for (const mode of ['arraybuffer', 'blob'] as const) {
+        try {
+          const r = await fetchViaXhr(url, headers, mode);
+          if (r.bytes.length > 0 && !(isBinary && hasUtf8ReplacementCorruption(r.bytes))) {
+            return r;
+          }
+        } catch {
+          // Try next transport
+        }
+      }
+    }
+    if (typeof fetch === 'function') {
+      try {
+        const res = await fetch(url, { headers });
+        const bytes = await readResponseBytes(res);
+        if (bytes.length > 0 && !(isBinary && hasUtf8ReplacementCorruption(bytes))) {
+          return {
+            ok: res.ok,
+            status: res.status,
+            url: res.url || url,
+            contentType: (res.headers.get('content-type') || '').toLowerCase(),
+            bytes,
+          };
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    return null;
+  };
+
+  if (isBinary && !inElectron && typeof XMLHttpRequest !== 'undefined') {
+    const direct = await tryXhrAndGlobalFetch();
+    if (direct) return direct;
+  }
+
+  const res = await fetchApi(url, { headers });
+  const bytes = await readResponseBytes(res);
+  const result: RawBinaryResponse = {
+    ok: res.ok,
+    status: res.status,
+    url: res.url || url,
+    contentType: (res.headers.get('content-type') || '').toLowerCase(),
+    bytes,
+  };
+
+  if (
+    isBinary &&
+    result.ok &&
+    !result.contentType.includes('text/html') &&
+    bytes[0] !== 0x3c &&
+    hasUtf8ReplacementCorruption(bytes)
+  ) {
+    const recovered = await tryXhrAndGlobalFetch();
+    if (recovered) return recovered;
+  }
+
+  return result;
 }
 
 function parseDriveUrlOrId(
@@ -399,7 +633,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
   name = 'Google Drive';
   icon = 'icon.png';
   site = SITE;
-  version = '1.2.0';
+  version = '1.3.0';
   filters = filters;
 
   private splitCache = new Map<string, { title: string; content: string }[]>();
@@ -730,19 +964,21 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
   ): Promise<{ bytes: Uint8Array; isHtml: boolean }> {
     const accessToken = this.getSettingStr('accessToken');
     const apiKey = this.getSettingStr('apiKey');
+    const isBinary =
+      kind === 'epub' || kind === 'pdf' || kind === 'docx' || kind === 'other';
 
     if (kind === 'doc') {
       const url = accessToken
         ? `${API_BASE}/files/${encodeURIComponent(id)}/export?mimeType=text%2Fhtml`
         : `https://docs.google.com/document/d/${encodeURIComponent(id)}/export?format=html`;
-      const res = await fetchApi(url, { headers: this.buildHeaders() });
+      const res = await fetchRawHttp(url, this.buildHeaders(), false);
       if (!res.ok) {
         throw new Error(
           `Không thể xuất Google Doc (HTTP ${res.status}). Kiểm tra quyền chia sẻ hoặc Access Token.`,
         );
       }
       return {
-        bytes: await readResponseBytes(res),
+        bytes: res.bytes,
         isHtml: true,
       };
     }
@@ -752,29 +988,23 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       url.searchParams.set('alt', 'media');
       url.searchParams.set('supportsAllDrives', 'true');
       if (apiKey && !accessToken) url.searchParams.set('key', apiKey);
-      const res = await fetchApi(url.toString(), {
-        headers: this.buildHeaders(),
-      });
+      const res = await fetchRawHttp(url.toString(), this.buildHeaders(), isBinary);
       if (!res.ok) {
         throw new Error(`Không thể tải file từ Drive API (HTTP ${res.status}).`);
       }
-      const bytes = await readResponseBytes(res);
       return {
-        bytes,
+        bytes: res.bytes,
         isHtml:
-          kind === 'html' ||
-          (res.headers.get('content-type') || '').includes('text/html'),
+          kind === 'html' || res.contentType.includes('text/html'),
       };
     }
 
     const downloadUrl = `${SITE}/uc?export=download&id=${encodeURIComponent(id)}`;
-    let res = await fetchApi(downloadUrl, { headers: this.buildHeaders() });
-    let bytes = await readResponseBytes(res);
+    let res = await fetchRawHttp(downloadUrl, this.buildHeaders(), isBinary);
 
     // Handle Google Drive large-file confirmation interstitial
-    const ctype = (res.headers.get('content-type') || '').toLowerCase();
-    if (res.ok && (ctype.includes('text/html') || bytes[0] === 0x3c)) {
-      const headText = utf8Decoder.decode(bytes.subarray(0, 65536));
+    if (res.ok && (res.contentType.includes('text/html') || res.bytes[0] === 0x3c)) {
+      const headText = utf8Decoder.decode(res.bytes.subarray(0, 65536));
       if (
         /uc-download-link|download-form|drive\.usercontent\.google\.com/i.test(
           headText,
@@ -789,15 +1019,15 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
             const value = $(inp).attr('value') || '';
             if (name) confirmUrl.searchParams.set(name, value);
           });
-          res = await fetchApi(confirmUrl.toString(), {
-            headers: this.buildHeaders(),
-          });
-          bytes = await readResponseBytes(res);
+          res = await fetchRawHttp(
+            confirmUrl.toString(),
+            this.buildHeaders(),
+            isBinary,
+          );
         } else {
           const direct =
             `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
-          res = await fetchApi(direct, { headers: this.buildHeaders() });
-          bytes = await readResponseBytes(res);
+          res = await fetchRawHttp(direct, this.buildHeaders(), isBinary);
         }
       }
     }
@@ -808,10 +1038,9 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       );
     }
 
-    const finalType = (res.headers.get('content-type') || '').toLowerCase();
     const preview =
-      finalType.includes('text/html') || bytes[0] === 0x3c
-        ? utf8Decoder.decode(bytes.subarray(0, 4096))
+      res.contentType.includes('text/html') || res.bytes[0] === 0x3c
+        ? utf8Decoder.decode(res.bytes.subarray(0, 4096))
         : '';
     if (
       /accounts\.google\.com|ServiceLogin/i.test(res.url || '') ||
@@ -824,7 +1053,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     }
 
     return {
-      bytes,
+      bytes: res.bytes,
       isHtml: kind === 'html',
     };
   }
@@ -906,22 +1135,34 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     visited = new Set<string>(),
     prefixParts: string[] = [],
     depth = 0,
-  ): Promise<{ entries: DriveEntry[]; files: { prefix: string; entry: DriveEntry }[] }> {
-    if (visited.has(rootFolderId) || depth > 4 || visited.size > 40) {
+    sortBy = 'name_asc',
+  ): Promise<{
+    entries: DriveEntry[];
+    files: { prefix: string; entry: DriveEntry; folderCover?: string }[];
+  }> {
+    if (visited.has(rootFolderId) || depth > 5 || visited.size > 80) {
       return { entries: [], files: [] };
     }
     visited.add(rootFolderId);
 
-    const entries = await this.listFolder(rootFolderId);
-    const files: { prefix: string; entry: DriveEntry }[] = [];
+    const entries = await this.listFolder(rootFolderId, undefined, sortBy);
+    const files: { prefix: string; entry: DriveEntry; folderCover?: string }[] = [];
     const subFolders: DriveEntry[] = [];
     const prefix = prefixParts.length > 0 ? `[${prefixParts.join(' / ')}] ` : '';
+
+    const coverEntry =
+      entries.find(
+        e => e.kind === 'image' && /^cover|^folder|^bia/i.test(e.name),
+      ) || entries.find(e => e.kind === 'image');
+    const folderCover = coverEntry
+      ? `${SITE}/thumbnail?id=${encodeURIComponent(coverEntry.id)}&sz=w800`
+      : undefined;
 
     for (const entry of entries) {
       if (entry.kind === 'folder') {
         subFolders.push(entry);
       } else if (entry.kind !== 'image' && entry.kind !== 'other') {
-        files.push({ prefix, entry });
+        files.push({ prefix, entry, folderCover });
       }
     }
 
@@ -929,7 +1170,13 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       const batch = subFolders.slice(i, i + 4);
       const subResults = await Promise.all(
         batch.map(sub =>
-          this.collectFolderFiles(sub.id, visited, [...prefixParts, sub.name], depth + 1),
+          this.collectFolderFiles(
+            sub.id,
+            visited,
+            [...prefixParts, sub.name],
+            depth + 1,
+            sortBy,
+          ),
         ),
       );
       for (const res of subResults) {
@@ -938,6 +1185,33 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     }
 
     return { entries, files };
+  }
+
+  private matchesItemType(kind: DriveEntryKind, itemType: string): boolean {
+    if (itemType === 'epub') return kind === 'epub';
+    if (itemType === 'pdf') return kind === 'pdf';
+    if (itemType === 'docs') {
+      return (
+        kind === 'doc' ||
+        kind === 'docx' ||
+        kind === 'text' ||
+        kind === 'html'
+      );
+    }
+    return true;
+  }
+
+  private fileNovelCover(entry: DriveEntry, folderCover?: string): string | undefined {
+    if (folderCover) return folderCover;
+    if (
+      entry.kind === 'epub' ||
+      entry.kind === 'pdf' ||
+      entry.kind === 'doc' ||
+      entry.kind === 'docx'
+    ) {
+      return `${SITE}/thumbnail?id=${encodeURIComponent(entry.id)}&sz=w800`;
+    }
+    return undefined;
   }
 
   private getGuideNovelItem(): Plugin.NovelItem {
@@ -997,22 +1271,49 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       ? 'modified_desc'
       : active?.sortBy?.value || 'name_asc';
     const itemType = active?.itemType?.value || 'all';
+    const groupBy = active?.groupBy?.value || 'files';
 
-    const entries = await this.listFolder(parsed.id, undefined, sortBy);
     const novels: Plugin.NovelItem[] = [];
-
-    for (const entry of entries) {
-      if (entry.kind === 'image' || entry.kind === 'other') continue;
-      if (itemType === 'folders' && entry.kind !== 'folder') continue;
-      if (itemType === 'files' && entry.kind === 'folder') continue;
-
-      novels.push({
-        name:
-          entry.kind === 'folder'
-            ? entry.name
-            : stripFileExtension(entry.name),
-        path: this.encodeNovelPath(entry),
-      });
+    if (groupBy === 'folders') {
+      const entries = await this.listFolder(parsed.id, undefined, sortBy);
+      for (const entry of entries) {
+        if (entry.kind === 'image' || entry.kind === 'other') continue;
+        if (entry.kind !== 'folder' && !this.matchesItemType(entry.kind, itemType)) {
+          continue;
+        }
+        novels.push({
+          name:
+            entry.kind === 'folder'
+              ? entry.name
+              : stripFileExtension(entry.name),
+          path: this.encodeNovelPath(entry),
+          cover:
+            entry.kind === 'folder'
+              ? undefined
+              : this.fileNovelCover(entry),
+        });
+      }
+    } else {
+      const { files } = await this.collectFolderFiles(
+        parsed.id,
+        new Set<string>(),
+        [],
+        0,
+        sortBy,
+      );
+      for (const { prefix, entry, folderCover } of files) {
+        if (!this.matchesItemType(entry.kind, itemType)) continue;
+        novels.push({
+          name: `${prefix}${stripFileExtension(entry.name)}`,
+          path: this.encodeNovelPath(entry),
+          cover: this.fileNovelCover(entry, folderCover),
+        });
+      }
+      if (sortBy === 'name_desc') {
+        novels.sort((a, b) => compareNatural(b.name, a.name));
+      } else if (sortBy === 'name_asc') {
+        novels.sort((a, b) => compareNatural(a.name, b.name));
+      }
     }
 
     const pageSize = 40;
@@ -1036,14 +1337,13 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     ) {
       if (pageNo > 1) return [];
       if (direct.kind === 'folder') {
-        const entries = await this.listFolder(direct.id);
-        if (entries.length > 0) {
-          return entries
-            .filter(e => e.kind !== 'image' && e.kind !== 'other')
-            .map(e => ({
-              name: e.kind === 'folder' ? e.name : stripFileExtension(e.name),
-              path: this.encodeNovelPath(e),
-            }));
+        const { files } = await this.collectFolderFiles(direct.id);
+        if (files.length > 0) {
+          return files.map(({ prefix, entry, folderCover }) => ({
+            name: `${prefix}${stripFileExtension(entry.name)}`,
+            path: this.encodeNovelPath(entry),
+            cover: this.fileNovelCover(entry, folderCover),
+          }));
         }
         return [
           {
@@ -1075,13 +1375,15 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       return pageNo === 1 ? [this.getGuideNovelItem()] : [];
     }
 
-    const entries = await this.listFolder(parsedRoot.id, query);
-    const filtered = entries
-      .filter(e => e.kind !== 'image' && e.kind !== 'other')
-      .map(e => ({
-        name: e.kind === 'folder' ? e.name : stripFileExtension(e.name),
-        path: this.encodeNovelPath(e),
-      }));
+    const { files } = await this.collectFolderFiles(parsedRoot.id);
+    const qLower = query.toLowerCase();
+    const filtered = files
+      .map(({ prefix, entry, folderCover }) => ({
+        name: `${prefix}${stripFileExtension(entry.name)}`,
+        path: this.encodeNovelPath(entry),
+        cover: this.fileNovelCover(entry, folderCover),
+      }))
+      .filter(item => item.name.toLowerCase().includes(qLower));
 
     const pageSize = 40;
     const start = Math.max(pageNo - 1, 0) * pageSize;
