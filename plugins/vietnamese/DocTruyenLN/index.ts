@@ -10,7 +10,7 @@ class DocTruyenLNPlugin implements Plugin.PagePlugin {
   name = 'DocTruyenLN';
   icon = 'icon.png';
   site = 'https://quykiep.com';
-  version = '1.0.9';
+  version = '1.0.10';
 
   imageRequestInit = {
     headers: {
@@ -30,44 +30,19 @@ class DocTruyenLNPlugin implements Plugin.PagePlugin {
     return path.startsWith('http') ? path : `${this.site}${path}`;
   }
 
-  private getCover(
-    element: any,
-    loadedCheerio: CheerioAPI,
-  ): string | undefined {
-    const noscriptHtml = element.find('noscript').html();
-    const regex = /src="([^"]+)"/;
-    const cover = noscriptHtml?.match(regex)?.[1];
-    return this.absoluteUrl(cover);
-  }
-
   parseNovels(loadedCheerio: CheerioAPI) {
     const novels: Plugin.NovelItem[] = [];
 
-    const novelItems = loadedCheerio(
-      'div[itemtype*="Book"], div.flex.flex-col:has(a[href*="/truyen/"])',
-    );
-
-    novelItems.each((index, ele) => {
-      if (index % 2 !== 0) return;
+    loadedCheerio('[itemtype*="schema.org/Book"]').each((_, ele) => {
       const data = loadedCheerio(ele);
-      const titleEl = data
-        .find('a[href*="/truyen/"]')
-        .filter((_, el) => {
-          const $el = loadedCheerio(el);
-          return $el.find('h3').length > 0 || $el.attr('title') !== undefined;
-        })
-        .first();
+      const titleEl = data.find('h3 a[href*="/truyen/"]').first();
 
-      const name =
-        titleEl.attr('title') ||
-        titleEl.find('h3').text().trim() ||
-        data.find('h3').text().trim();
-      const path =
-        titleEl.attr('href') ||
-        data.find('a[href*="/truyen/"]').first().attr('href');
+      const name = titleEl.attr('title') || titleEl.text().trim();
+      const path = titleEl.attr('href');
 
       if (!name || !path) return;
-      const cover = this.getCover(data, loadedCheerio);
+      const img = data.find('img').first();
+      const cover = this.absoluteUrl(img.attr('data-src') || img.attr('src'));
 
       if (name.length > 2 && !novels.some(n => n.path === path)) {
         novels.push({ name, path, cover });
@@ -80,8 +55,12 @@ class DocTruyenLNPlugin implements Plugin.PagePlugin {
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
-    const sortValue = options.filters?.sort?.value || 'truyen-hot-ds';
-    let url = `${this.site}/${sortValue}`;
+    // Saved filters may still hold the old `truyen-*-ds` values.
+    const sortValue = (options.filters?.sort?.value || 'truyen-hot').replace(
+      /-ds$/,
+      '',
+    );
+    let url = `${this.site}/truyen/danh-sach/${sortValue}`;
 
     if (pageNo > 1) {
       url += `?page=${pageNo}`;
@@ -99,6 +78,7 @@ class DocTruyenLNPlugin implements Plugin.PagePlugin {
   ): Promise<Plugin.SourceNovel & { totalPages: number }> {
     const url = this.site + novelPath;
     const result = await fetchApi(url);
+    if (!result.ok) throw new Error(`HTTP ${result.status}`);
     const body = await result.text();
 
     const canonical = body.match(
@@ -245,12 +225,11 @@ class DocTruyenLNPlugin implements Plugin.PagePlugin {
     sort: {
       type: FilterTypes.Picker,
       label: 'Sắp xếp',
-      value: 'truyen-hot-ds',
+      value: 'truyen-hot',
       options: [
-        { label: 'Truyện mới cập nhật', value: 'truyen-moi-ds' },
-        { label: 'Truyện hot', value: 'truyen-hot-ds' },
-        { label: 'Truyện full', value: 'truyen-full-ds' },
-        { label: 'Truyện dịch', value: 'truyen-dich-ds' },
+        { label: 'Truyện mới cập nhật', value: 'truyen-moi' },
+        { label: 'Truyện hot', value: 'truyen-hot' },
+        { label: 'Truyện full', value: 'truyen-full' },
       ],
     },
   } satisfies Filters;
