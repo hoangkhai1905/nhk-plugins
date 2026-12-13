@@ -5,9 +5,10 @@ import { CheerioAPI, load as parseHTML } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
 
-import { type ParsedEpub,parseEpubArchive } from './epub';
+import { extractDocxAsHtml } from './docx';
+import { type ParsedEpub, parseEpubArchive, parseZipEntries } from './epub';
 import filters from './filters';
-import { type ParsedPdf,parsePdfDocument } from './pdf';
+import { type ParsedPdf, parsePdfDocument } from './pdf';
 import {
   resolvePresetOrFilters,
   resolveSavedSearchCommand,
@@ -21,6 +22,7 @@ const GUIDE_PATH = '__setup_guide__';
 type DriveEntryKind =
   | 'folder'
   | 'doc'
+  | 'docx'
   | 'epub'
   | 'pdf'
   | 'text'
@@ -45,6 +47,7 @@ type ParsedDrivePath =
 const IMAGE_RE = /\.(?:jpe?g|png|webp|gif|bmp)$/i;
 const HTML_RE = /\.(?:html?|xhtml)$/i;
 const TEXT_RE = /\.(?:txt|md|markdown|text|log|srt)$/i;
+const DOCX_RE = /\.docx$/i;
 const EPUB_RE = /\.epub$/i;
 const PDF_RE = /\.pdf$/i;
 const utf8Decoder = new TextDecoder('utf-8');
@@ -72,6 +75,13 @@ function compareNatural(a: string, b: string): number {
 function classifyByNameOrMime(name: string, mimeType?: string): DriveEntryKind {
   if (mimeType === 'application/vnd.google-apps.folder') return 'folder';
   if (mimeType === 'application/vnd.google-apps.document') return 'doc';
+  if (
+    mimeType ===
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    DOCX_RE.test(name)
+  ) {
+    return 'docx';
+  }
   if (mimeType === 'application/epub+zip' || EPUB_RE.test(name)) return 'epub';
   if (mimeType === 'application/pdf' || PDF_RE.test(name)) return 'pdf';
   if (mimeType?.startsWith('image/') || IMAGE_RE.test(name)) return 'image';
@@ -82,8 +92,9 @@ function classifyByNameOrMime(name: string, mimeType?: string): DriveEntryKind {
 
 function stripFileExtension(name: string): string {
   return (
-    name.replace(/\.(?:txt|md|markdown|html?|xhtml|epub|pdf)$/i, '').trim() ||
     name
+      .replace(/\.(?:txt|md|markdown|html?|xhtml|docx|epub|pdf)$/i, '')
+      .trim() || name
   );
 }
 
@@ -91,8 +102,16 @@ function detectKindByMagicBytes(
   bytes: Uint8Array,
   hint: DriveEntryKind,
 ): DriveEntryKind {
-  if (hint === 'doc' || hint === 'html') return hint;
+  if (hint === 'doc' || hint === 'html' || hint === 'docx') return hint;
   if (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
+    try {
+      const entries = parseZipEntries(bytes);
+      for (const k of entries.keys()) {
+        if (k.toLowerCase() === 'word/document.xml') return 'docx';
+      }
+    } catch {
+      // fall back to epub if ZIP check fails
+    }
     return 'epub';
   }
   const headLen = Math.min(bytes.length, 1024);
@@ -104,6 +123,147 @@ function detectKindByMagicBytes(
   if (hint === 'text') return 'text';
   if (/^\s*(?:<!doctype\s+html|<html\b)/i.test(head)) return 'html';
   return 'text';
+}
+
+function looksLikeTocBlock(text: string): boolean {
+  const lines = text
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return true;
+  const pageNumLines = lines.filter(l => /\s+\d{1,4}$/.test(l)).length;
+  return lines.length >= 3 && pageNumLines / lines.length >= 0.5;
+}
+
+function splitHtmlByHeadings(
+  rawHtml: string,
+  fallbackTitle: string,
+): { title: string; html: string }[] {
+  const $ = parseHTML(
+    /<body\b/i.test(rawHtml) ? rawHtml : `<body>${rawHtml}</body>`,
+  );
+  $('script, style, link, title').remove();
+
+  let container = $('body').first();
+  while (
+    container.children().length === 1 &&
+    container.children().first().is('div, main, article, section')
+  ) {
+    container = container.children().first();
+  }
+
+  const children = container.children().toArray();
+  if (children.length === 0) {
+    const clean = (container.html() || rawHtml).trim();
+    return [{ title: fallbackTitle, html: clean || '<p>(Trống)</p>' }];
+  }
+
+  // Pick the highest heading level (h1 -> h2 -> h3 -> h4) with >= 2 non-empty headings
+  let targetSelector = '';
+  for (const tag of ['h1', 'h2', 'h3', 'h4']) {
+    let count = 0;
+    for (const child of children) {
+      const $c = $(child);
+      if (
+        ($c.is(tag) || $c.find(tag).length > 0) &&
+        $c.text().replace(/\s+/g, ' ').trim().length > 0
+      ) {
+        count++;
+      }
+    }
+    if (count >= 2) {
+      targetSelector = tag;
+      break;
+    }
+  }
+
+  if (!targetSelector) {
+    const clean = (container.html() || rawHtml).trim();
+    return [{ title: fallbackTitle, html: clean || '<p>(Trống)</p>' }];
+  }
+
+  const sections: { title: string; html: string }[] = [];
+  let curTitle = '';
+  let curParts: string[] = [];
+  let curTextLen = 0;
+
+  const flush = (isPreface: boolean) => {
+    if (curParts.length === 0) return;
+    const joined = curParts.join('\n');
+    const plain = parseHTML(`<div>${joined}</div>`)
+      .text()
+      .replace(/\s+/g, ' ')
+      .trim();
+    const hasImage = /<img\b/i.test(joined);
+    if (isPreface) {
+      if (plain.length >= 60 && !looksLikeTocBlock(plain)) {
+        sections.push({ title: 'Mở đầu / Giới thiệu', html: joined });
+      }
+    } else if (plain.length >= 15 || hasImage) {
+      sections.push({
+        title: curTitle || `Phần ${sections.length + 1}`,
+        html: joined,
+      });
+    }
+    curParts = [];
+    curTextLen = 0;
+  };
+
+  for (const child of children) {
+    const $c = $(child);
+    const isHeadingNode = $c.is(targetSelector);
+    const nestedHeading = !isHeadingNode
+      ? $c.find(targetSelector).first()
+      : null;
+
+    if (isHeadingNode || (nestedHeading && nestedHeading.length > 0)) {
+      const headingText = (isHeadingNode ? $c : nestedHeading!)
+        .text()
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (headingText) {
+        if (curTitle === '') {
+          flush(true);
+        } else {
+          flush(false);
+        }
+        curTitle = headingText;
+        curParts.push($.html(child));
+        continue;
+      }
+    }
+
+    const nodeText = $c.text().replace(/\s+/g, ' ').trim();
+    curParts.push($.html(child));
+    curTextLen += nodeText.length;
+  }
+
+  if (curParts.length > 0 && (curTitle !== '' || curTextLen > 0)) {
+    flush(curTitle === '');
+  }
+
+  if (sections.length === 0) {
+    const clean = (container.html() || rawHtml).trim();
+    return [{ title: fallbackTitle, html: clean || '<p>(Trống)</p>' }];
+  }
+  return sections;
+}
+
+async function readResponseBytes(res: Response): Promise<Uint8Array> {
+  if (typeof res.arrayBuffer === 'function') {
+    const ab = await res.arrayBuffer();
+    if (ab && ab.byteLength > 0) return new Uint8Array(ab);
+  }
+  if (typeof res.blob === 'function') {
+    const blob = await res.blob();
+    if (blob && typeof blob.arrayBuffer === 'function') {
+      return new Uint8Array(await blob.arrayBuffer());
+    }
+  }
+  const text = await res.text();
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0xff;
+  return out;
 }
 
 function parseDriveUrlOrId(
@@ -239,10 +399,11 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
   name = 'Google Drive';
   icon = 'icon.png';
   site = SITE;
-  version = '1.1.0';
+  version = '1.2.0';
   filters = filters;
 
   private splitCache = new Map<string, { title: string; content: string }[]>();
+  private htmlChaptersCache = new Map<string, { title: string; html: string }[]>();
   private epubCache = new Map<string, ParsedEpub>();
   private pdfCache = new Map<string, ParsedPdf>();
 
@@ -269,7 +430,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     },
     splitLongTxt: {
       value: true,
-      label: 'Tự chia file .txt/.md dài thành nhiều chương',
+      label: 'Tự chia file dài & theo Heading (Google Docs / .docx / .html / .txt)',
       type: 'Switch',
     },
     translateMode: {
@@ -581,7 +742,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
         );
       }
       return {
-        bytes: new Uint8Array(await res.arrayBuffer()),
+        bytes: await readResponseBytes(res),
         isHtml: true,
       };
     }
@@ -597,7 +758,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       if (!res.ok) {
         throw new Error(`Không thể tải file từ Drive API (HTTP ${res.status}).`);
       }
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const bytes = await readResponseBytes(res);
       return {
         bytes,
         isHtml:
@@ -608,11 +769,11 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
 
     const downloadUrl = `${SITE}/uc?export=download&id=${encodeURIComponent(id)}`;
     let res = await fetchApi(downloadUrl, { headers: this.buildHeaders() });
-    let bytes = new Uint8Array(await res.arrayBuffer());
+    let bytes = await readResponseBytes(res);
 
     // Handle Google Drive large-file confirmation interstitial
     const ctype = (res.headers.get('content-type') || '').toLowerCase();
-    if (res.ok && ctype.includes('text/html')) {
+    if (res.ok && (ctype.includes('text/html') || bytes[0] === 0x3c)) {
       const headText = utf8Decoder.decode(bytes.subarray(0, 65536));
       if (
         /uc-download-link|download-form|drive\.usercontent\.google\.com/i.test(
@@ -631,12 +792,12 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
           res = await fetchApi(confirmUrl.toString(), {
             headers: this.buildHeaders(),
           });
-          bytes = new Uint8Array(await res.arrayBuffer());
+          bytes = await readResponseBytes(res);
         } else {
           const direct =
             `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
           res = await fetchApi(direct, { headers: this.buildHeaders() });
-          bytes = new Uint8Array(await res.arrayBuffer());
+          bytes = await readResponseBytes(res);
         }
       }
     }
@@ -648,9 +809,10 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     }
 
     const finalType = (res.headers.get('content-type') || '').toLowerCase();
-    const preview = finalType.includes('text/html')
-      ? utf8Decoder.decode(bytes.subarray(0, 4096))
-      : '';
+    const preview =
+      finalType.includes('text/html') || bytes[0] === 0x3c
+        ? utf8Decoder.decode(bytes.subarray(0, 4096))
+        : '';
     if (
       /accounts\.google\.com|ServiceLogin/i.test(res.url || '') ||
       (/<title[^>]*>.*Google Drive.*<\/title>/i.test(preview) &&
@@ -672,10 +834,35 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     kind: DriveEntryKind,
   ): Promise<{ raw: string; isHtml: boolean }> {
     const { bytes, isHtml } = await this.fetchFileBytes(id, kind);
+    if (kind === 'docx') {
+      return { raw: extractDocxAsHtml(bytes), isHtml: true };
+    }
     return {
       raw: utf8Decoder.decode(bytes),
       isHtml,
     };
+  }
+
+  private async getHtmlHeadingChapters(
+    id: string,
+    kind: DriveEntryKind,
+    fallbackTitle: string,
+    prefetchedHtml?: string,
+  ): Promise<{ title: string; html: string }[]> {
+    const cached = this.htmlChaptersCache.get(id);
+    if (cached) return cached;
+    let rawHtml = prefetchedHtml;
+    if (rawHtml === undefined) {
+      const fetched = await this.fetchFileContent(id, kind);
+      rawHtml = fetched.raw;
+    }
+    const chapters = splitHtmlByHeadings(rawHtml, fallbackTitle);
+    this.htmlChaptersCache.set(id, chapters);
+    if (this.htmlChaptersCache.size > 16) {
+      const oldestKey = this.htmlChaptersCache.keys().next().value;
+      if (oldestKey) this.htmlChaptersCache.delete(oldestKey);
+    }
+    return chapters;
   }
 
   private async getParsedEpub(
@@ -689,7 +876,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       prefetchedBytes ?? (await this.fetchFileBytes(id, 'epub')).bytes;
     const parsed = parseEpubArchive(bytes, fallbackName);
     this.epubCache.set(id, parsed);
-    if (this.epubCache.size > 2) {
+    if (this.epubCache.size > 16) {
       const oldestKey = this.epubCache.keys().next().value;
       if (oldestKey) this.epubCache.delete(oldestKey);
     }
@@ -707,11 +894,50 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       prefetchedBytes ?? (await this.fetchFileBytes(id, 'pdf')).bytes;
     const parsed = parsePdfDocument(bytes, fallbackName);
     this.pdfCache.set(id, parsed);
-    if (this.pdfCache.size > 2) {
+    if (this.pdfCache.size > 16) {
       const oldestKey = this.pdfCache.keys().next().value;
       if (oldestKey) this.pdfCache.delete(oldestKey);
     }
     return parsed;
+  }
+
+  private async collectFolderFiles(
+    rootFolderId: string,
+    visited = new Set<string>(),
+    prefixParts: string[] = [],
+    depth = 0,
+  ): Promise<{ entries: DriveEntry[]; files: { prefix: string; entry: DriveEntry }[] }> {
+    if (visited.has(rootFolderId) || depth > 4 || visited.size > 40) {
+      return { entries: [], files: [] };
+    }
+    visited.add(rootFolderId);
+
+    const entries = await this.listFolder(rootFolderId);
+    const files: { prefix: string; entry: DriveEntry }[] = [];
+    const subFolders: DriveEntry[] = [];
+    const prefix = prefixParts.length > 0 ? `[${prefixParts.join(' / ')}] ` : '';
+
+    for (const entry of entries) {
+      if (entry.kind === 'folder') {
+        subFolders.push(entry);
+      } else if (entry.kind !== 'image' && entry.kind !== 'other') {
+        files.push({ prefix, entry });
+      }
+    }
+
+    for (let i = 0; i < subFolders.length; i += 4) {
+      const batch = subFolders.slice(i, i + 4);
+      const subResults = await Promise.all(
+        batch.map(sub =>
+          this.collectFolderFiles(sub.id, visited, [...prefixParts, sub.name], depth + 1),
+        ),
+      );
+      for (const res of subResults) {
+        files.push(...res.files);
+      }
+    }
+
+    return { entries, files };
   }
 
   private getGuideNovelItem(): Plugin.NovelItem {
@@ -941,8 +1167,98 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
         };
       }
 
+      if (resolvedKind === 'docx') {
+        const docxHtml = extractDocxAsHtml(bytes);
+        if (this.splitLongTxt) {
+          const sections = await this.getHtmlHeadingChapters(
+            parsed.id,
+            'docx',
+            cleanName,
+            docxHtml,
+          );
+          if (sections.length >= 2) {
+            return {
+              path: novelPath,
+              name: cleanName,
+              status: NovelStatus.Completed,
+              summary: `Nguồn: Google Drive DOCX · ${sections.length} chương (theo Heading)`,
+              chapters: sections.map((sec, idx) => ({
+                name: sec.title,
+                path: this.encodeChapterPath(
+                  parsed.id,
+                  'docx',
+                  `h${idx}`,
+                  sec.title,
+                ),
+                chapterNumber: idx + 1,
+              })),
+            };
+          }
+        }
+        return {
+          path: novelPath,
+          name: cleanName,
+          status: NovelStatus.Completed,
+          summary: `Nguồn: Google Drive DOCX (${parsed.id})`,
+          chapters: [
+            {
+              name: cleanName,
+              path: this.encodeChapterPath(parsed.id, 'docx', 'all', parsed.name),
+              chapterNumber: 1,
+            },
+          ],
+        };
+      }
+
       const raw = utf8Decoder.decode(bytes);
-      if (isHtml || resolvedKind === 'html' || !this.splitLongTxt) {
+      if (resolvedKind === 'doc' || resolvedKind === 'html' || isHtml) {
+        if (this.splitLongTxt) {
+          const sections = await this.getHtmlHeadingChapters(
+            parsed.id,
+            resolvedKind,
+            cleanName,
+            raw,
+          );
+          if (sections.length >= 2) {
+            return {
+              path: novelPath,
+              name: cleanName,
+              status: NovelStatus.Completed,
+              summary: `Nguồn: Google Drive (${parsed.id}) · ${sections.length} chương (theo Heading)`,
+              chapters: sections.map((sec, idx) => ({
+                name: sec.title,
+                path: this.encodeChapterPath(
+                  parsed.id,
+                  resolvedKind,
+                  `h${idx}`,
+                  sec.title,
+                ),
+                chapterNumber: idx + 1,
+              })),
+            };
+          }
+        }
+        return {
+          path: novelPath,
+          name: cleanName,
+          status: NovelStatus.Completed,
+          summary: `Nguồn: Google Drive (${parsed.id})`,
+          chapters: [
+            {
+              name: cleanName,
+              path: this.encodeChapterPath(
+                parsed.id,
+                resolvedKind,
+                'all',
+                parsed.name,
+              ),
+              chapterNumber: 1,
+            },
+          ],
+        };
+      }
+
+      if (!this.splitLongTxt) {
         return {
           path: novelPath,
           name: cleanName,
@@ -965,7 +1281,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
 
       const parts = splitLongTextIntoParts(raw, cleanName);
       this.splitCache.set(parsed.id, parts);
-      if (this.splitCache.size > 3) {
+      if (this.splitCache.size > 8) {
         const oldestKey = this.splitCache.keys().next().value;
         if (oldestKey) this.splitCache.delete(oldestKey);
       }
@@ -988,8 +1304,9 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       };
     }
 
-    const folderId = parsed.type === 'folder' ? parsed.id : parsed.id;
-    const entries = await this.listFolder(folderId);
+    const folderId = parsed.id;
+    const { entries, files: readableFiles } =
+      await this.collectFolderFiles(folderId);
 
     const coverEntry =
       entries.find(
@@ -999,86 +1316,124 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       ? `${SITE}/thumbnail?id=${encodeURIComponent(coverEntry.id)}&sz=w800`
       : undefined;
 
-    const readableFiles: { prefix: string; entry: DriveEntry }[] = [];
-    for (const entry of entries) {
-      if (entry.kind === 'folder') {
-        const subEntries = await this.listFolder(entry.id);
-        for (const sub of subEntries) {
-          if (sub.kind !== 'folder' && sub.kind !== 'image' && sub.kind !== 'other') {
-            readableFiles.push({ prefix: `[${entry.name}] `, entry: sub });
-          }
-        }
-      } else if (entry.kind !== 'image' && entry.kind !== 'other') {
-        readableFiles.push({ prefix: '', entry });
-      }
-    }
-
     if (readableFiles.length === 0) {
       throw new Error(
-        'Thư mục này chưa có file đọc được (.txt, .md, .html, Google Docs, .epub, .pdf).',
+        'Thư mục này chưa có file đọc được (.epub, .pdf, .docx, Google Docs, .txt, .md, .html).',
       );
     }
 
-    const chapters: Plugin.ChapterItem[] = [];
     const multipleFiles = readableFiles.length > 1;
-    let folderSummary = `Google Drive Folder (${folderId})`;
     let folderAuthor: string | undefined;
 
-    for (const item of readableFiles) {
+    const expandItem = async (item: {
+      prefix: string;
+      entry: DriveEntry;
+    }): Promise<Plugin.ChapterItem[]> => {
       const baseTitle = `${item.prefix}${stripFileExtension(item.entry.name)}`;
-      if (item.entry.kind === 'epub') {
-        const epub = await this.getParsedEpub(item.entry.id, baseTitle);
-        if (!folderAuthor && epub.author) folderAuthor = epub.author;
-        for (let idx = 0; idx < epub.chapters.length; idx++) {
-          const chTitle = multipleFiles
-            ? `[${baseTitle}] ${epub.chapters[idx].title}`
-            : epub.chapters[idx].title;
-          chapters.push({
-            name: chTitle,
-            path: this.encodeChapterPath(
-              item.entry.id,
-              'epub',
-              String(idx),
-              chTitle,
-            ),
-            chapterNumber: chapters.length + 1,
-            releaseTime: item.entry.modifiedTime || null,
-          });
+      const rt = item.entry.modifiedTime || null;
+      const out: Plugin.ChapterItem[] = [];
+
+      try {
+        if (item.entry.kind === 'epub') {
+          const epub = await this.getParsedEpub(item.entry.id, baseTitle);
+          if (!folderAuthor && epub.author) folderAuthor = epub.author;
+          for (let idx = 0; idx < epub.chapters.length; idx++) {
+            const chTitle = multipleFiles
+              ? `[${baseTitle}] ${epub.chapters[idx].title}`
+              : epub.chapters[idx].title;
+            out.push({
+              name: chTitle,
+              path: this.encodeChapterPath(
+                item.entry.id,
+                'epub',
+                String(idx),
+                chTitle,
+              ),
+              releaseTime: rt,
+            });
+          }
+          return out;
         }
-      } else if (item.entry.kind === 'pdf') {
-        const pdf = await this.getParsedPdf(item.entry.id, baseTitle);
-        for (let idx = 0; idx < pdf.chapters.length; idx++) {
-          const chTitle = multipleFiles
-            ? `[${baseTitle}] ${pdf.chapters[idx].title}`
-            : pdf.chapters[idx].title;
-          chapters.push({
-            name: chTitle,
-            path: this.encodeChapterPath(
-              item.entry.id,
-              'pdf',
-              String(idx),
-              chTitle,
-            ),
-            chapterNumber: chapters.length + 1,
-            releaseTime: item.entry.modifiedTime || null,
-          });
+
+        if (item.entry.kind === 'pdf') {
+          const pdf = await this.getParsedPdf(item.entry.id, baseTitle);
+          for (let idx = 0; idx < pdf.chapters.length; idx++) {
+            const chTitle = multipleFiles
+              ? `[${baseTitle}] ${pdf.chapters[idx].title}`
+              : pdf.chapters[idx].title;
+            out.push({
+              name: chTitle,
+              path: this.encodeChapterPath(
+                item.entry.id,
+                'pdf',
+                String(idx),
+                chTitle,
+              ),
+              releaseTime: rt,
+            });
+          }
+          return out;
         }
-      } else {
-        chapters.push({
-          name: baseTitle,
-          path: this.encodeChapterPath(
+
+        if (
+          this.splitLongTxt &&
+          (item.entry.kind === 'doc' ||
+            item.entry.kind === 'html' ||
+            item.entry.kind === 'docx')
+        ) {
+          const sections = await this.getHtmlHeadingChapters(
             item.entry.id,
             item.entry.kind,
-            'all',
             baseTitle,
-          ),
-          chapterNumber: chapters.length + 1,
-          releaseTime: item.entry.modifiedTime || null,
-        });
+          );
+          if (sections.length >= 2) {
+            for (let idx = 0; idx < sections.length; idx++) {
+              const chTitle = multipleFiles
+                ? `[${baseTitle}] ${sections[idx].title}`
+                : sections[idx].title;
+              out.push({
+                name: chTitle,
+                path: this.encodeChapterPath(
+                  item.entry.id,
+                  item.entry.kind,
+                  `h${idx}`,
+                  chTitle,
+                ),
+                releaseTime: rt,
+              });
+            }
+            return out;
+          }
+        }
+      } catch {
+        // Fallback to single file entry if archive unpacking fails
+      }
+
+      out.push({
+        name: baseTitle,
+        path: this.encodeChapterPath(
+          item.entry.id,
+          item.entry.kind,
+          'all',
+          baseTitle,
+        ),
+        releaseTime: rt,
+      });
+      return out;
+    };
+
+    const chapters: Plugin.ChapterItem[] = [];
+    for (let i = 0; i < readableFiles.length; i += 4) {
+      const batch = readableFiles.slice(i, i + 4);
+      const batchResults = await Promise.all(batch.map(expandItem));
+      for (const list of batchResults) {
+        for (const ch of list) {
+          ch.chapterNumber = chapters.length + 1;
+          chapters.push(ch);
+        }
       }
     }
 
-    folderSummary += ` · ${chapters.length} chương`;
     return {
       path: novelPath,
       name:
@@ -1088,7 +1443,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       author: folderAuthor,
       cover,
       status: NovelStatus.Ongoing,
-      summary: folderSummary,
+      summary: `Google Drive Folder (${folderId}) · ${readableFiles.length} tệp · ${chapters.length} chương`,
       chapters,
     };
   }
@@ -1227,6 +1582,18 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
         throw new Error('Không tìm thấy phần trang này trong tệp PDF.');
       }
       html = textToHtml(ch.text, false);
+    } else if (parsed.part.startsWith('h')) {
+      const idx = Number(parsed.part.slice(1));
+      const sections = await this.getHtmlHeadingChapters(
+        parsed.id,
+        parsed.kind,
+        parsed.name,
+      );
+      const sec = sections[idx];
+      if (!sec) {
+        throw new Error('Không tìm thấy mục Heading này trong tài liệu.');
+      }
+      html = sec.html;
     } else if (parsed.part !== 'all') {
       const partIdx = Number(parsed.part);
       let parts = this.splitCache.get(parsed.id);

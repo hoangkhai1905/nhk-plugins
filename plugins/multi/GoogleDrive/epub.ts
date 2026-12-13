@@ -15,12 +15,13 @@ export type ParsedEpub = {
   getChapterHtml: (href: string) => string;
 };
 
-type ZipEntry = {
+export type ZipEntry = {
   name: string;
   method: number;
   compressedSize: number;
   uncompressedSize: number;
   localHeaderOffset: number;
+  directDataStart?: number;
 };
 
 const utf8Decoder = new TextDecoder('utf-8');
@@ -56,12 +57,53 @@ function encodeBase64(bytes: Uint8Array): string {
   return out;
 }
 
-function parseZipEntries(zip: Uint8Array): Map<string, ZipEntry> {
+function scanLocalFileHeaders(zip: Uint8Array): Map<string, ZipEntry> {
+  const entries = new Map<string, ZipEntry>();
+  let pos = 0;
+  while (pos + 30 <= zip.length) {
+    if (
+      zip[pos] === 0x50 &&
+      zip[pos + 1] === 0x4b &&
+      zip[pos + 2] === 0x03 &&
+      zip[pos + 3] === 0x04
+    ) {
+      const flags = readUint16LE(zip, pos + 6);
+      const method = readUint16LE(zip, pos + 8);
+      const compressedSize = readUint32LE(zip, pos + 18);
+      const uncompressedSize = readUint32LE(zip, pos + 22);
+      const nameLen = readUint16LE(zip, pos + 26);
+      const extraLen = readUint16LE(zip, pos + 28);
+      const dataStart = pos + 30 + nameLen + extraLen;
+      const name = utf8Decoder.decode(zip.subarray(pos + 30, pos + 30 + nameLen));
+      const normalized = normalizeZipPath(name);
+      if (normalized && compressedSize > 0 && dataStart + compressedSize <= zip.length) {
+        entries.set(normalized, {
+          name: normalized,
+          method,
+          compressedSize,
+          uncompressedSize,
+          localHeaderOffset: pos,
+          directDataStart: dataStart,
+        });
+      }
+      if ((flags & 0x08) === 0 && compressedSize >= 0 && dataStart + compressedSize > pos) {
+        pos = dataStart + compressedSize;
+        continue;
+      }
+    }
+    pos++;
+  }
+  return entries;
+}
+
+export function parseZipEntries(zip: Uint8Array): Map<string, ZipEntry> {
   if (zip.length < 22 || zip[0] !== 0x50 || zip[1] !== 0x4b) {
-    throw new Error('Tệp EPUB không hợp lệ (không đúng định dạng ZIP/PK).');
+    throw new Error(
+      `Tệp ZIP/EPUB không hợp lệ (bytes=${zip.length}, head=${zip[0] ?? 0},${zip[1] ?? 0}).`,
+    );
   }
 
-  // Locate End of Central Directory (PK\x05\x06)
+  // Locate End of Central Directory (PK\x05\x06) validated against cdOffset
   const minOffset = Math.max(0, zip.length - 65557);
   let eocdOffset = -1;
   for (let i = zip.length - 22; i >= minOffset; i--) {
@@ -71,67 +113,79 @@ function parseZipEntries(zip: Uint8Array): Map<string, ZipEntry> {
       zip[i + 2] === 0x05 &&
       zip[i + 3] === 0x06
     ) {
-      eocdOffset = i;
-      break;
+      const candCd = readUint32LE(zip, i + 16);
+      if (
+        candCd + 4 <= zip.length &&
+        zip[candCd] === 0x50 &&
+        zip[candCd + 1] === 0x4b &&
+        zip[candCd + 2] === 0x01 &&
+        zip[candCd + 3] === 0x02
+      ) {
+        eocdOffset = i;
+        break;
+      }
+      if (eocdOffset < 0) eocdOffset = i;
     }
   }
-  if (eocdOffset < 0) {
-    throw new Error('Không tìm thấy mục lục Central Directory trong tệp EPUB.');
-  }
 
-  const totalEntries = readUint16LE(zip, eocdOffset + 10);
-  const cdOffset = readUint32LE(zip, eocdOffset + 16);
   const entries = new Map<string, ZipEntry>();
+  if (eocdOffset >= 0) {
+    const totalEntries = readUint16LE(zip, eocdOffset + 10);
+    const cdOffset = readUint32LE(zip, eocdOffset + 16);
+    let pos = cdOffset;
+    for (let i = 0; i < totalEntries && pos + 46 <= zip.length; i++) {
+      if (
+        zip[pos] !== 0x50 ||
+        zip[pos + 1] !== 0x4b ||
+        zip[pos + 2] !== 0x01 ||
+        zip[pos + 3] !== 0x02
+      ) {
+        break;
+      }
+      const method = readUint16LE(zip, pos + 10);
+      const compressedSize = readUint32LE(zip, pos + 20);
+      const uncompressedSize = readUint32LE(zip, pos + 24);
+      const nameLen = readUint16LE(zip, pos + 28);
+      const extraLen = readUint16LE(zip, pos + 30);
+      const commentLen = readUint16LE(zip, pos + 32);
+      const localHeaderOffset = readUint32LE(zip, pos + 42);
 
-  let pos = cdOffset;
-  for (let i = 0; i < totalEntries && pos + 46 <= zip.length; i++) {
-    if (
-      zip[pos] !== 0x50 ||
-      zip[pos + 1] !== 0x4b ||
-      zip[pos + 2] !== 0x01 ||
-      zip[pos + 3] !== 0x02
-    ) {
-      break;
+      const name = utf8Decoder.decode(
+        zip.subarray(pos + 46, pos + 46 + nameLen),
+      );
+      const normalized = normalizeZipPath(name);
+      entries.set(normalized, {
+        name: normalized,
+        method,
+        compressedSize,
+        uncompressedSize,
+        localHeaderOffset,
+      });
+      pos += 46 + nameLen + extraLen + commentLen;
     }
-    const method = readUint16LE(zip, pos + 10);
-    const compressedSize = readUint32LE(zip, pos + 20);
-    const uncompressedSize = readUint32LE(zip, pos + 24);
-    const nameLen = readUint16LE(zip, pos + 28);
-    const extraLen = readUint16LE(zip, pos + 30);
-    const commentLen = readUint16LE(zip, pos + 32);
-    const localHeaderOffset = readUint32LE(zip, pos + 42);
-
-    const name = utf8Decoder.decode(
-      zip.subarray(pos + 46, pos + 46 + nameLen),
-    );
-    const normalized = normalizeZipPath(name);
-    entries.set(normalized, {
-      name: normalized,
-      method,
-      compressedSize,
-      uncompressedSize,
-      localHeaderOffset,
-    });
-    pos += 46 + nameLen + extraLen + commentLen;
   }
 
-  return entries;
+  if (entries.size > 0) return entries;
+  return scanLocalFileHeaders(zip);
 }
 
-function readZipEntryBytes(zip: Uint8Array, entry: ZipEntry): Uint8Array {
-  const lh = entry.localHeaderOffset;
-  if (
-    lh + 30 > zip.length ||
-    zip[lh] !== 0x50 ||
-    zip[lh + 1] !== 0x4b ||
-    zip[lh + 2] !== 0x03 ||
-    zip[lh + 3] !== 0x04
-  ) {
-    throw new Error(`Tệp EPUB bị hỏng ở mục "${entry.name}".`);
+export function readZipEntryBytes(zip: Uint8Array, entry: ZipEntry): Uint8Array {
+  let dataStart = entry.directDataStart;
+  if (dataStart === undefined) {
+    const lh = entry.localHeaderOffset;
+    if (
+      lh + 30 > zip.length ||
+      zip[lh] !== 0x50 ||
+      zip[lh + 1] !== 0x4b ||
+      zip[lh + 2] !== 0x03 ||
+      zip[lh + 3] !== 0x04
+    ) {
+      throw new Error(`Tệp EPUB bị hỏng ở mục "${entry.name}".`);
+    }
+    const nameLen = readUint16LE(zip, lh + 26);
+    const extraLen = readUint16LE(zip, lh + 28);
+    dataStart = lh + 30 + nameLen + extraLen;
   }
-  const nameLen = readUint16LE(zip, lh + 26);
-  const extraLen = readUint16LE(zip, lh + 28);
-  const dataStart = lh + 30 + nameLen + extraLen;
   const slice = zip.subarray(dataStart, dataStart + entry.compressedSize);
 
   if (entry.method === 0) return slice;
@@ -141,7 +195,7 @@ function readZipEntryBytes(zip: Uint8Array, entry: ZipEntry): Uint8Array {
   throw new Error(`EPUB dùng phương thức nén chưa hỗ trợ (method ${entry.method}).`);
 }
 
-function normalizeZipPath(rawPath: string): string {
+export function normalizeZipPath(rawPath: string): string {
   const clean = rawPath.split('#')[0].split('?')[0].replace(/\\/g, '/');
   let decoded = clean;
   try {
@@ -178,9 +232,21 @@ export function parseEpubArchive(
   fallbackTitle: string,
 ): ParsedEpub {
   const entries = parseZipEntries(zipBytes);
+  const lowerLookup = new Map<string, string>();
+  for (const key of entries.keys()) {
+    lowerLookup.set(key.toLowerCase(), key);
+  }
+
+  const resolveKey = (path: string): string | null => {
+    const norm = normalizeZipPath(path);
+    if (entries.has(norm)) return norm;
+    return lowerLookup.get(norm.toLowerCase()) || null;
+  };
 
   const readText = (path: string): string | null => {
-    const entry = entries.get(normalizeZipPath(path));
+    const key = resolveKey(path);
+    if (!key) return null;
+    const entry = entries.get(key);
     if (!entry) return null;
     return utf8Decoder.decode(readZipEntryBytes(zipBytes, entry));
   };
@@ -190,9 +256,11 @@ export function parseEpubArchive(
   const containerXml = readText('META-INF/container.xml');
   if (containerXml) {
     const $c = parseHTML(containerXml, { xmlMode: true });
-    opfPath = normalizeZipPath(
-      $c('rootfile').first().attr('full-path') || '',
-    );
+    const rawOpf =
+      $c('rootfile').first().attr('full-path') ||
+      (containerXml.match(/full-path=["']([^"']+)["']/i) || [])[1] ||
+      '';
+    opfPath = resolveKey(rawOpf) || normalizeZipPath(rawOpf);
   }
   if (!opfPath || !entries.has(opfPath)) {
     for (const name of entries.keys()) {
@@ -203,7 +271,10 @@ export function parseEpubArchive(
     }
   }
   if (!opfPath || !entries.has(opfPath)) {
-    throw new Error('Không tìm thấy tệp content.opf trong EPUB.');
+    const sample = [...entries.keys()].slice(0, 5).join(', ');
+    throw new Error(
+      `Không tìm thấy tệp content.opf trong EPUB (bytes=${zipBytes.length}, entries=${entries.size}${sample ? `, files=[${sample}]` : ''}).`,
+    );
   }
 
   const opfXml = readText(opfPath) || '';
@@ -246,7 +317,8 @@ export function parseEpubArchive(
     const mediaType = ($opf(el).attr('media-type') || '').toLowerCase();
     const properties = ($opf(el).attr('properties') || '').toLowerCase();
     if (!id || !rawHref) return;
-    const href = resolveRelativePath(opfPath, rawHref);
+    const rawResolved = resolveRelativePath(opfPath, rawHref);
+    const href = resolveKey(rawResolved) || rawResolved;
     manifestById.set(id, { href, mediaType, properties });
 
     if (mediaType === 'application/x-dtbncx+xml') ncxHref = href;
@@ -272,7 +344,8 @@ export function parseEpubArchive(
           .trim();
         const src = $ncx(np).find('> content').first().attr('src');
         if (!label || !src) return;
-        const resolved = resolveRelativePath(ncxHref, src);
+        const resolvedRaw = resolveRelativePath(ncxHref, src);
+        const resolved = resolveKey(resolvedRaw) || resolvedRaw;
         if (!tocTitles.has(resolved)) tocTitles.set(resolved, label);
       });
     }
@@ -285,7 +358,8 @@ export function parseEpubArchive(
         const label = $nav(a).text().replace(/\s+/g, ' ').trim();
         const href = $nav(a).attr('href');
         if (!label || !href) return;
-        const resolved = resolveRelativePath(navHref, href);
+        const resolvedRaw = resolveRelativePath(navHref, href);
+        const resolved = resolveKey(resolvedRaw) || resolvedRaw;
         if (!tocTitles.has(resolved)) tocTitles.set(resolved, label);
       });
     }
@@ -296,7 +370,8 @@ export function parseEpubArchive(
     const idref = $opf(el).attr('idref')?.trim();
     if (!idref) return;
     const item = manifestById.get(idref);
-    if (!item || !entries.has(item.href)) return;
+    const actualHref = item ? resolveKey(item.href) : null;
+    if (!item || !actualHref) return;
     if (
       item.mediaType &&
       !/(?:html|xhtml|xml)/i.test(item.mediaType)
@@ -304,15 +379,15 @@ export function parseEpubArchive(
       return;
     }
 
-    let chTitle = tocTitles.get(item.href) || '';
+    let chTitle = tocTitles.get(actualHref) || '';
     if (!chTitle) {
-      const html = readText(item.href) || '';
+      const html = readText(actualHref) || '';
       const $ch: CheerioAPI = parseHTML(html);
       chTitle =
         $ch('h1, h2, h3, title').first().text().replace(/\s+/g, ' ').trim() ||
         `Phần ${spineRefs.length + 1}`;
     }
-    spineRefs.push({ href: item.href, title: chTitle });
+    spineRefs.push({ href: actualHref, title: chTitle });
   });
 
   if (spineRefs.length === 0) {
@@ -344,8 +419,9 @@ export function parseEpubArchive(
     $('img[src]').each((_, img) => {
       const src = $(img).attr('src')?.trim() || '';
       if (!src || /^(?:https?:|data:)/i.test(src)) return;
-      const imgPath = resolveRelativePath(target, src);
-      const imgEntry = entries.get(imgPath);
+      const imgPathRaw = resolveRelativePath(target, src);
+      const imgKey = resolveKey(imgPathRaw);
+      const imgEntry = imgKey ? entries.get(imgKey) : undefined;
       if (!imgEntry || imgEntry.uncompressedSize > 512 * 1024) {
         $(img).remove();
         return;
@@ -354,7 +430,7 @@ export function parseEpubArchive(
         const bytes = readZipEntryBytes(zipBytes, imgEntry);
         $(img).attr(
           'src',
-          `data:${inferImageMime(imgPath)};base64,${encodeBase64(bytes)}`,
+          `data:${inferImageMime(imgKey!)};base64,${encodeBase64(bytes)}`,
         );
       } catch {
         $(img).remove();
