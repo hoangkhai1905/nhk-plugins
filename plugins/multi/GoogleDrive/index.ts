@@ -5,7 +5,9 @@ import { CheerioAPI, load as parseHTML } from 'cheerio';
 
 import { Plugin } from '@/types/plugin';
 
+import { type ParsedEpub,parseEpubArchive } from './epub';
 import filters from './filters';
+import { type ParsedPdf,parsePdfDocument } from './pdf';
 import {
   resolvePresetOrFilters,
   resolveSavedSearchCommand,
@@ -16,7 +18,15 @@ const SITE = 'https://drive.google.com';
 const API_BASE = 'https://www.googleapis.com/drive/v3';
 const GUIDE_PATH = '__setup_guide__';
 
-type DriveEntryKind = 'folder' | 'doc' | 'text' | 'html' | 'image' | 'other';
+type DriveEntryKind =
+  | 'folder'
+  | 'doc'
+  | 'epub'
+  | 'pdf'
+  | 'text'
+  | 'html'
+  | 'image'
+  | 'other';
 
 type DriveEntry = {
   id: string;
@@ -35,6 +45,9 @@ type ParsedDrivePath =
 const IMAGE_RE = /\.(?:jpe?g|png|webp|gif|bmp)$/i;
 const HTML_RE = /\.(?:html?|xhtml)$/i;
 const TEXT_RE = /\.(?:txt|md|markdown|text|log|srt)$/i;
+const EPUB_RE = /\.epub$/i;
+const PDF_RE = /\.pdf$/i;
+const utf8Decoder = new TextDecoder('utf-8');
 
 const VIETNAMESE_UNIQUE_CHARS =
   /[đơưĐƠƯảạấầẩẫậắằẳẵặẻẹếềểễệỉịỏọốồổỗộớờởỡợủụứừửữựỷỹỵ]/g;
@@ -59,6 +72,8 @@ function compareNatural(a: string, b: string): number {
 function classifyByNameOrMime(name: string, mimeType?: string): DriveEntryKind {
   if (mimeType === 'application/vnd.google-apps.folder') return 'folder';
   if (mimeType === 'application/vnd.google-apps.document') return 'doc';
+  if (mimeType === 'application/epub+zip' || EPUB_RE.test(name)) return 'epub';
+  if (mimeType === 'application/pdf' || PDF_RE.test(name)) return 'pdf';
   if (mimeType?.startsWith('image/') || IMAGE_RE.test(name)) return 'image';
   if (mimeType === 'text/html' || HTML_RE.test(name)) return 'html';
   if (mimeType?.startsWith('text/') || TEXT_RE.test(name)) return 'text';
@@ -66,7 +81,29 @@ function classifyByNameOrMime(name: string, mimeType?: string): DriveEntryKind {
 }
 
 function stripFileExtension(name: string): string {
-  return name.replace(/\.(?:txt|md|markdown|html?|xhtml)$/i, '').trim() || name;
+  return (
+    name.replace(/\.(?:txt|md|markdown|html?|xhtml|epub|pdf)$/i, '').trim() ||
+    name
+  );
+}
+
+function detectKindByMagicBytes(
+  bytes: Uint8Array,
+  hint: DriveEntryKind,
+): DriveEntryKind {
+  if (hint === 'doc' || hint === 'html') return hint;
+  if (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
+    return 'epub';
+  }
+  const headLen = Math.min(bytes.length, 1024);
+  let head = '';
+  for (let i = 0; i < headLen; i++) {
+    head += String.fromCharCode(bytes[i]);
+  }
+  if (head.includes('%PDF-')) return 'pdf';
+  if (hint === 'text') return 'text';
+  if (/^\s*(?:<!doctype\s+html|<html\b)/i.test(head)) return 'html';
+  return 'text';
 }
 
 function parseDriveUrlOrId(
@@ -202,10 +239,12 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
   name = 'Google Drive';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.0';
+  version = '1.1.0';
   filters = filters;
 
   private splitCache = new Map<string, { title: string; content: string }[]>();
+  private epubCache = new Map<string, ParsedEpub>();
+  private pdfCache = new Map<string, ParsedPdf>();
 
   pluginSettings: Plugin.PluginSettings = {
     rootFolderUrl: {
@@ -524,10 +563,10 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     return entries;
   }
 
-  private async fetchFileContent(
+  private async fetchFileBytes(
     id: string,
     kind: DriveEntryKind,
-  ): Promise<{ raw: string; isHtml: boolean }> {
+  ): Promise<{ bytes: Uint8Array; isHtml: boolean }> {
     const accessToken = this.getSettingStr('accessToken');
     const apiKey = this.getSettingStr('apiKey');
 
@@ -541,7 +580,10 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
           `Không thể xuất Google Doc (HTTP ${res.status}). Kiểm tra quyền chia sẻ hoặc Access Token.`,
         );
       }
-      return { raw: await res.text(), isHtml: true };
+      return {
+        bytes: new Uint8Array(await res.arrayBuffer()),
+        isHtml: true,
+      };
     }
 
     if (accessToken || apiKey) {
@@ -555,9 +597,9 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       if (!res.ok) {
         throw new Error(`Không thể tải file từ Drive API (HTTP ${res.status}).`);
       }
-      const raw = await res.text();
+      const bytes = new Uint8Array(await res.arrayBuffer());
       return {
-        raw,
+        bytes,
         isHtml:
           kind === 'html' ||
           (res.headers.get('content-type') || '').includes('text/html'),
@@ -566,33 +608,36 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
 
     const downloadUrl = `${SITE}/uc?export=download&id=${encodeURIComponent(id)}`;
     let res = await fetchApi(downloadUrl, { headers: this.buildHeaders() });
-    let text = await res.text();
+    let bytes = new Uint8Array(await res.arrayBuffer());
 
     // Handle Google Drive large-file confirmation interstitial
     const ctype = (res.headers.get('content-type') || '').toLowerCase();
-    if (
-      res.ok &&
-      ctype.includes('text/html') &&
-      /uc-download-link|download-form|drive\.usercontent\.google\.com/i.test(text)
-    ) {
-      const $ = parseHTML(text);
-      const action = $('form#download-form').attr('action');
-      if (action) {
-        const confirmUrl = new URL(action);
-        $('form#download-form input[name]').each((_, inp) => {
-          const name = $(inp).attr('name');
-          const value = $(inp).attr('value') || '';
-          if (name) confirmUrl.searchParams.set(name, value);
-        });
-        res = await fetchApi(confirmUrl.toString(), {
-          headers: this.buildHeaders(),
-        });
-        text = await res.text();
-      } else {
-        const direct =
-          `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
-        res = await fetchApi(direct, { headers: this.buildHeaders() });
-        text = await res.text();
+    if (res.ok && ctype.includes('text/html')) {
+      const headText = utf8Decoder.decode(bytes.subarray(0, 65536));
+      if (
+        /uc-download-link|download-form|drive\.usercontent\.google\.com/i.test(
+          headText,
+        )
+      ) {
+        const $ = parseHTML(headText);
+        const action = $('form#download-form').attr('action');
+        if (action) {
+          const confirmUrl = new URL(action);
+          $('form#download-form input[name]').each((_, inp) => {
+            const name = $(inp).attr('name');
+            const value = $(inp).attr('value') || '';
+            if (name) confirmUrl.searchParams.set(name, value);
+          });
+          res = await fetchApi(confirmUrl.toString(), {
+            headers: this.buildHeaders(),
+          });
+          bytes = new Uint8Array(await res.arrayBuffer());
+        } else {
+          const direct =
+            `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
+          res = await fetchApi(direct, { headers: this.buildHeaders() });
+          bytes = new Uint8Array(await res.arrayBuffer());
+        }
       }
     }
 
@@ -602,9 +647,14 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       );
     }
 
+    const finalType = (res.headers.get('content-type') || '').toLowerCase();
+    const preview = finalType.includes('text/html')
+      ? utf8Decoder.decode(bytes.subarray(0, 4096))
+      : '';
     if (
       /accounts\.google\.com|ServiceLogin/i.test(res.url || '') ||
-      (/<title[^>]*>.*Google Drive.*<\/title>/i.test(text) && kind !== 'html')
+      (/<title[^>]*>.*Google Drive.*<\/title>/i.test(preview) &&
+        kind !== 'html')
     ) {
       throw new Error(
         'Tệp Google Drive đang để riêng tư hoặc yêu cầu đăng nhập.',
@@ -612,9 +662,56 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     }
 
     return {
-      raw: text,
+      bytes,
       isHtml: kind === 'html',
     };
+  }
+
+  private async fetchFileContent(
+    id: string,
+    kind: DriveEntryKind,
+  ): Promise<{ raw: string; isHtml: boolean }> {
+    const { bytes, isHtml } = await this.fetchFileBytes(id, kind);
+    return {
+      raw: utf8Decoder.decode(bytes),
+      isHtml,
+    };
+  }
+
+  private async getParsedEpub(
+    id: string,
+    fallbackName: string,
+    prefetchedBytes?: Uint8Array,
+  ): Promise<ParsedEpub> {
+    const cached = this.epubCache.get(id);
+    if (cached) return cached;
+    const bytes =
+      prefetchedBytes ?? (await this.fetchFileBytes(id, 'epub')).bytes;
+    const parsed = parseEpubArchive(bytes, fallbackName);
+    this.epubCache.set(id, parsed);
+    if (this.epubCache.size > 2) {
+      const oldestKey = this.epubCache.keys().next().value;
+      if (oldestKey) this.epubCache.delete(oldestKey);
+    }
+    return parsed;
+  }
+
+  private async getParsedPdf(
+    id: string,
+    fallbackName: string,
+    prefetchedBytes?: Uint8Array,
+  ): Promise<ParsedPdf> {
+    const cached = this.pdfCache.get(id);
+    if (cached) return cached;
+    const bytes =
+      prefetchedBytes ?? (await this.fetchFileBytes(id, 'pdf')).bytes;
+    const parsed = parsePdfDocument(bytes, fallbackName);
+    this.pdfCache.set(id, parsed);
+    if (this.pdfCache.size > 2) {
+      const oldestKey = this.pdfCache.keys().next().value;
+      if (oldestKey) this.pdfCache.delete(oldestKey);
+    }
+    return parsed;
   }
 
   private getGuideNovelItem(): Plugin.NovelItem {
@@ -775,13 +872,13 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
         author: 'Google Drive Plugin',
         status: NovelStatus.Completed,
         summary:
-          'Plugin đọc truyện cá nhân lưu trên Google Drive (.txt, .md, .html, Google Docs).\n\n' +
+          'Plugin đọc truyện cá nhân lưu trên Google Drive (.txt, .md, .html, Google Docs, .epub, .pdf).\n\n' +
           'CÁCH DÙNG NHANH (Thư mục công khai):\n' +
-          '1. Trên Google Drive, tạo 1 thư mục gốc (chứa các thư mục truyện con hoặc các file .txt / Google Docs).\n' +
+          '1. Trên Google Drive, tạo 1 thư mục gốc (chứa các thư mục truyện con hoặc các file .epub, .pdf, .txt, Google Docs).\n' +
           '2. Nhấn Chia sẻ thư mục gốc → "Bất kỳ ai có đường liên kết" (Người xem).\n' +
-          '3. Dán link thư mục đó vào Cài đặt plugin → "Link hoặc ID thư mục Google Drive gốc" (hoặc dán thẳng vào bộ lọc / ô tìm kiếm).\n\n' +
+          '3. Dán link thư mục đó vào Cài đặt plugin → "Link hoặc ID thư mục Google Drive gốc" (hoặc dán thẳng link thư mục/file vào bộ lọc / ô tìm kiếm).\n\n' +
           'MỞ RỘNG:\n' +
-          '• Nên tạo thêm Google Drive API Key (miễn phí từ Google Cloud Console) để load >50 file và tìm kiếm nhanh hơn.\n' +
+          '• Nên tạo thêm Google Drive API Key (miễn phí từ Google Cloud Console) để load >50 file và tìm kiếm chuẩn.\n' +
           '• Với Drive riêng tư: nhập OAuth Access Token hoặc Cookie Drive.',
         chapters: [
           {
@@ -794,19 +891,69 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     }
 
     if (parsed.type === 'file') {
-      const { raw, isHtml } = await this.fetchFileContent(parsed.id, parsed.kind);
-      if (isHtml || !this.splitLongTxt) {
+      const cleanName = stripFileExtension(parsed.name);
+      const { bytes, isHtml } = await this.fetchFileBytes(parsed.id, parsed.kind);
+      const resolvedKind = detectKindByMagicBytes(bytes, parsed.kind);
+
+      if (resolvedKind === 'epub') {
+        const epub = await this.getParsedEpub(parsed.id, cleanName, bytes);
         return {
           path: novelPath,
-          name: stripFileExtension(parsed.name),
+          name: epub.title || cleanName,
+          author: epub.author,
+          cover: `${SITE}/thumbnail?id=${encodeURIComponent(parsed.id)}&sz=w800`,
+          status: NovelStatus.Completed,
+          summary:
+            [epub.summary, `Nguồn: Google Drive EPUB · ${epub.chapters.length} chương`]
+              .filter(Boolean)
+              .join('\n\n'),
+          chapters: epub.chapters.map((ch, idx) => ({
+            name: ch.title,
+            path: this.encodeChapterPath(
+              parsed.id,
+              'epub',
+              String(idx),
+              ch.title,
+            ),
+            chapterNumber: idx + 1,
+          })),
+        };
+      }
+
+      if (resolvedKind === 'pdf') {
+        const pdf = await this.getParsedPdf(parsed.id, cleanName, bytes);
+        return {
+          path: novelPath,
+          name: cleanName,
+          cover: `${SITE}/thumbnail?id=${encodeURIComponent(parsed.id)}&sz=w800`,
+          status: NovelStatus.Completed,
+          summary: `Nguồn: Google Drive PDF · ${pdf.totalPages} trang (${pdf.chapters.length} phần)`,
+          chapters: pdf.chapters.map((ch, idx) => ({
+            name: ch.title,
+            path: this.encodeChapterPath(
+              parsed.id,
+              'pdf',
+              String(idx),
+              ch.title,
+            ),
+            chapterNumber: idx + 1,
+          })),
+        };
+      }
+
+      const raw = utf8Decoder.decode(bytes);
+      if (isHtml || resolvedKind === 'html' || !this.splitLongTxt) {
+        return {
+          path: novelPath,
+          name: cleanName,
           status: NovelStatus.Completed,
           summary: `Nguồn: Google Drive (${parsed.id})`,
           chapters: [
             {
-              name: stripFileExtension(parsed.name),
+              name: cleanName,
               path: this.encodeChapterPath(
                 parsed.id,
-                parsed.kind,
+                resolvedKind,
                 'all',
                 parsed.name,
               ),
@@ -816,7 +963,7 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
         };
       }
 
-      const parts = splitLongTextIntoParts(raw, stripFileExtension(parsed.name));
+      const parts = splitLongTextIntoParts(raw, cleanName);
       this.splitCache.set(parsed.id, parts);
       if (this.splitCache.size > 3) {
         const oldestKey = this.splitCache.keys().next().value;
@@ -825,14 +972,14 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
 
       return {
         path: novelPath,
-        name: stripFileExtension(parsed.name),
+        name: cleanName,
         status: NovelStatus.Completed,
         summary: `Nguồn: Google Drive (${parsed.id}) · ${parts.length} phần/chương`,
         chapters: parts.map((part, idx) => ({
           name: part.title,
           path: this.encodeChapterPath(
             parsed.id,
-            parsed.kind,
+            'text',
             String(idx),
             part.title,
           ),
@@ -868,30 +1015,81 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
 
     if (readableFiles.length === 0) {
       throw new Error(
-        'Thư mục này chưa có file đọc được (.txt, .md, .html, Google Docs).',
+        'Thư mục này chưa có file đọc được (.txt, .md, .html, Google Docs, .epub, .pdf).',
       );
     }
 
-    return {
-      path: novelPath,
-      name: parsed.type === 'folder' && parsed.name ? parsed.name : `Drive ${folderId}`,
-      cover,
-      status: NovelStatus.Ongoing,
-      summary: `Google Drive Folder (${folderId}) · ${readableFiles.length} chương`,
-      chapters: readableFiles.map((item, idx) => {
-        const cleanTitle = `${item.prefix}${stripFileExtension(item.entry.name)}`;
-        return {
-          name: cleanTitle,
+    const chapters: Plugin.ChapterItem[] = [];
+    const multipleFiles = readableFiles.length > 1;
+    let folderSummary = `Google Drive Folder (${folderId})`;
+    let folderAuthor: string | undefined;
+
+    for (const item of readableFiles) {
+      const baseTitle = `${item.prefix}${stripFileExtension(item.entry.name)}`;
+      if (item.entry.kind === 'epub') {
+        const epub = await this.getParsedEpub(item.entry.id, baseTitle);
+        if (!folderAuthor && epub.author) folderAuthor = epub.author;
+        for (let idx = 0; idx < epub.chapters.length; idx++) {
+          const chTitle = multipleFiles
+            ? `[${baseTitle}] ${epub.chapters[idx].title}`
+            : epub.chapters[idx].title;
+          chapters.push({
+            name: chTitle,
+            path: this.encodeChapterPath(
+              item.entry.id,
+              'epub',
+              String(idx),
+              chTitle,
+            ),
+            chapterNumber: chapters.length + 1,
+            releaseTime: item.entry.modifiedTime || null,
+          });
+        }
+      } else if (item.entry.kind === 'pdf') {
+        const pdf = await this.getParsedPdf(item.entry.id, baseTitle);
+        for (let idx = 0; idx < pdf.chapters.length; idx++) {
+          const chTitle = multipleFiles
+            ? `[${baseTitle}] ${pdf.chapters[idx].title}`
+            : pdf.chapters[idx].title;
+          chapters.push({
+            name: chTitle,
+            path: this.encodeChapterPath(
+              item.entry.id,
+              'pdf',
+              String(idx),
+              chTitle,
+            ),
+            chapterNumber: chapters.length + 1,
+            releaseTime: item.entry.modifiedTime || null,
+          });
+        }
+      } else {
+        chapters.push({
+          name: baseTitle,
           path: this.encodeChapterPath(
             item.entry.id,
             item.entry.kind,
             'all',
-            cleanTitle,
+            baseTitle,
           ),
-          chapterNumber: idx + 1,
+          chapterNumber: chapters.length + 1,
           releaseTime: item.entry.modifiedTime || null,
-        };
-      }),
+        });
+      }
+    }
+
+    folderSummary += ` · ${chapters.length} chương`;
+    return {
+      path: novelPath,
+      name:
+        parsed.type === 'folder' && parsed.name
+          ? parsed.name
+          : `Drive ${folderId}`,
+      author: folderAuthor,
+      cover,
+      status: NovelStatus.Ongoing,
+      summary: folderSummary,
+      chapters,
     };
   }
 
@@ -988,9 +1186,10 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     if (parsed.type === 'guide') {
       return `<div>
         <h2>Hướng dẫn kết nối Google Drive</h2>
+        <p><b>Hỗ trợ định dạng:</b> <code>.epub</code>, <code>.pdf</code> (có lớp chữ text), <code>.txt</code>, <code>.md</code>, <code>.html</code>, và Google Docs.</p>
         <p><b>Cách 1 — Thư mục công khai ("Anyone with the link") — Không cần API Key:</b></p>
         <ul>
-          <li>Mở Google Drive → tạo thư mục chứa truyện (mỗi truyện là 1 thư mục con gồm các file <code>.txt</code>/<code>.md</code>/<code>.html</code>/Google Docs, hoặc đặt file trực tiếp trong thư mục gốc).</li>
+          <li>Mở Google Drive → tạo thư mục chứa truyện (mỗi truyện là 1 thư mục con gồm các file chương hoặc chứa trực tiếp file <code>.epub</code>, <code>.pdf</code>, <code>.txt</code>, Google Docs).</li>
           <li>Nhấn <b>Chia sẻ (Share)</b> → đổi quyền truy cập chung thành <b>Bất kỳ ai có đường liên kết (Anyone with the link - Viewer)</b>.</li>
           <li>Copy link thư mục và dán vào <b>Cài đặt plugin → Link hoặc ID thư mục Google Drive gốc</b>.</li>
           <li>Mẹo: Đặt thêm ảnh tên <code>cover.jpg</code> / <code>cover.png</code> trong thư mục con của bộ truyện để plugin tự lấy làm ảnh bìa.</li>
@@ -1012,7 +1211,23 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     }
 
     let html = '';
-    if (parsed.part !== 'all') {
+    if (parsed.kind === 'epub') {
+      const idx = Number(parsed.part);
+      const epub = await this.getParsedEpub(parsed.id, parsed.name);
+      const ch = epub.chapters[idx];
+      if (!ch) {
+        throw new Error('Không tìm thấy chương này trong tệp EPUB.');
+      }
+      html = epub.getChapterHtml(ch.href);
+    } else if (parsed.kind === 'pdf') {
+      const idx = Number(parsed.part);
+      const pdf = await this.getParsedPdf(parsed.id, parsed.name);
+      const ch = pdf.chapters[idx];
+      if (!ch) {
+        throw new Error('Không tìm thấy phần trang này trong tệp PDF.');
+      }
+      html = textToHtml(ch.text, false);
+    } else if (parsed.part !== 'all') {
       const partIdx = Number(parsed.part);
       let parts = this.splitCache.get(parsed.id);
       if (!parts) {

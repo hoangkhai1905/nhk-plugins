@@ -14,9 +14,15 @@ export default {
     label: 'Loại mục hiển thị',
     value: 'all',
     options: [
-      { label: 'Tất cả (Thư mục truyện + File .txt/.html/Docs)', value: 'all' },
+      {
+        label: 'Tất cả (Thư mục truyện + .txt/.html/Docs/.epub/.pdf)',
+        value: 'all',
+      },
       { label: 'Chỉ Thư mục con (Mỗi thư mục = 1 truyện)', value: 'folders' },
-      { label: 'Chỉ File trực tiếp (.txt / .md / .html / Docs)', value: 'files' },
+      {
+        label: 'Chỉ File trực tiếp (.txt / .md / .html / Docs / .epub / .pdf)',
+        value: 'files',
+      },
     ],
   },
   sortBy: {
