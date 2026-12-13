@@ -4,6 +4,7 @@
 // BT/ET Tj/TJ/Td/TD/Tm/T* text operators, and multi-page chapter grouping.
 
 import { inflateZlib } from './inflate';
+import { withTitle } from './titles';
 
 export type PdfChapter = {
   title: string;
@@ -1315,7 +1316,7 @@ function chaptersFromHeadings(pageTexts: string[]): PdfChapter[] | null {
   }
   for (const s of kept) {
     chapters.push({
-      title: s.title,
+      title: withTitle(s.title, s.lines.find(l => l.trim())),
       startPage: s.page + 1,
       endPage: s.endPage + 1,
       text: s.lines.join('\n').trim(),

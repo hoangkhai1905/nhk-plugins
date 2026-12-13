@@ -1,6 +1,7 @@
 import { CheerioAPI, load as parseHTML } from 'cheerio';
 
 import { inflateRaw } from './inflate';
+import { isBareHeading, withTitle } from './titles';
 
 export type EpubChapter = {
   href: string;
@@ -380,11 +381,25 @@ export function parseEpubArchive(
     }
 
     let chTitle = tocTitles.get(actualHref) || '';
-    if (!chTitle) {
+    if (!chTitle || isBareHeading(chTitle)) {
+      // Untitled or bare ("Chapter 45") entries: read the section and add the title line
+      // that follows the heading ("Chapter 45: Armory").
       const html = readText(actualHref) || '';
       const $ch: CheerioAPI = parseHTML(html);
+      const blocks = $ch('body h1, body h2, body h3, body h4, body h5, body h6, body p')
+        .map((_, el) => $ch(el).text().replace(/\s+/g, ' ').trim())
+        .get()
+        .filter(Boolean);
+      // Same priority as before (first h1/h2/h3/<title> in document order), so
+      // PDF-converted EPUBs still get identical titles and are re-split by markers.
+      const heading =
+        chTitle ||
+        $ch('h1, h2, h3, title').first().text().replace(/\s+/g, ' ').trim();
+      const at = blocks.findIndex(
+        b => b.toLowerCase() === heading.toLowerCase(),
+      );
       chTitle =
-        $ch('h1, h2, h3, title').first().text().replace(/\s+/g, ' ').trim() ||
+        withTitle(heading, at >= 0 ? blocks[at + 1] : undefined) ||
         `Phần ${spineRefs.length + 1}`;
     }
     spineRefs.push({ href: actualHref, title: chTitle });

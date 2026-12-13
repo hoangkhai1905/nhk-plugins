@@ -14,6 +14,7 @@ import {
   resolveSavedSearchCommand,
   SAVED_SEARCH_SETTINGS,
 } from './presets';
+import { withTitle } from './titles';
 
 const SITE = 'https://drive.google.com';
 const API_BASE = 'https://www.googleapis.com/drive/v3';
@@ -165,6 +166,15 @@ function splitHtmlByHeadings(
     return [{ title: fallbackTitle, html: clean || '<p>(Trống)</p>' }];
   }
 
+  // Text of the first non-empty element after index i (the title under a bare heading).
+  const nextText = (i: number): string | undefined => {
+    for (let j = i + 1; j < Math.min(i + 4, children.length); j++) {
+      const t = $(children[j]).text().replace(/\s+/g, ' ').trim();
+      if (t) return t;
+    }
+    return undefined;
+  };
+
   // "Chapter 12" / "Chương 3" / "Ep 1298:" lines (or >=3 bold-only lines) as chapter starts.
   const splitByMarkers = (
     chapterOnly = false,
@@ -220,7 +230,7 @@ function splitHtmlByHeadings(
         const end =
           m + 1 < chosenMarkers.length ? chosenMarkers[m + 1] : children.length;
         const secTitle =
-          $(children[start]).text().replace(/\s+/g, ' ').trim() ||
+          withTitle($(children[start]).text(), nextText(start)) ||
           `Phần ${markerSections.length + 1}`;
         const secHtml = children
           .slice(start, end)
@@ -304,7 +314,7 @@ function splitHtmlByHeadings(
           } else {
             flush(false);
           }
-          curTitle = headingText;
+          curTitle = withTitle(headingText, nextText(children.indexOf(child)));
           curParts.push($.html(child));
           continue;
         }
@@ -717,12 +727,12 @@ function splitLongTextIntoParts(
     : [{ title: titleFallback, content: normalized }];
 }
 
-class GoogleDrivePlugin implements Plugin.PluginBase {
+class GoogleDrivePlugin implements Plugin.PagePlugin {
   id = 'google.drive';
   name = 'Google Drive';
   icon = 'icon.png';
   site = SITE;
-  version = '1.5.0';
+  version = '1.5.1';
   filters = filters;
 
   private splitCache = new Map<string, { title: string; content: string }[]>();
@@ -1001,7 +1011,27 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     return entries;
   }
 
+  private listCache = new Map<string, { at: number; entries: DriveEntry[] }>();
+
+  // Folder listings are reused for 5 minutes so paging through volumes doesn't re-list.
   private async listFolder(
+    folderId: string,
+    searchQuery?: string,
+    sortBy = 'name_asc',
+  ): Promise<DriveEntry[]> {
+    const key = `${folderId}|${searchQuery || ''}|${sortBy}`;
+    const hit = this.listCache.get(key);
+    if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.entries;
+    const entries = await this.listFolderUncached(folderId, searchQuery, sortBy);
+    this.listCache.set(key, { at: Date.now(), entries });
+    if (this.listCache.size > 64) {
+      const oldest = this.listCache.keys().next().value;
+      if (oldest) this.listCache.delete(oldest);
+    }
+    return entries;
+  }
+
+  private async listFolderUncached(
     folderId: string,
     searchQuery?: string,
     sortBy = 'name_asc',
@@ -1536,7 +1566,31 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
     return filtered.slice(start, start + pageSize);
   }
 
-  async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
+  async parseNovel(
+    novelPath: string,
+  ): Promise<Plugin.SourceNovel & { totalPages: number }> {
+    return { totalPages: 1, ...(await this.parseNovelOnce(novelPath)) };
+  }
+
+  // Folder books are paged: each file is one page (volume), downloaded only when opened.
+  async parsePage(novelPath: string, page: string): Promise<Plugin.SourcePage> {
+    const parsed = this.decodePath(novelPath);
+    const idx = Math.max(1, Number(page) || 1) - 1;
+    if (parsed.type !== 'folder') {
+      if (idx > 0) return { chapters: [] };
+      return { chapters: (await this.parseNovelOnce(novelPath)).chapters || [] };
+    }
+    const { files } = await this.collectFolderFiles(parsed.id);
+    const item = files[idx];
+    if (!item) return { chapters: [] };
+    const { chapters } = await this.expandFolderFile(item);
+    chapters.forEach((ch, i) => (ch.chapterNumber = i + 1));
+    return { chapters };
+  }
+
+  private async parseNovelOnce(
+    novelPath: string,
+  ): Promise<Plugin.SourceNovel & { totalPages?: number }> {
     const parsed = this.decodePath(novelPath);
 
     if (parsed.type === 'guide') {
@@ -1806,117 +1860,14 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
       );
     }
 
-    const multipleFiles = readableFiles.length > 1;
-    let folderAuthor: string | undefined;
-
-    const expandItem = async (item: {
-      prefix: string;
-      entry: DriveEntry;
-    }): Promise<Plugin.ChapterItem[]> => {
-      const baseTitle = `${item.prefix}${stripFileExtension(item.entry.name)}`;
-      const rt = item.entry.modifiedTime || null;
-      // Each file is a volume group in the chapter list (like DocLN's volumes).
-      const volume = multipleFiles ? baseTitle : undefined;
-      const out: Plugin.ChapterItem[] = [];
-
-      try {
-        if (item.entry.kind === 'epub') {
-          const epub = await this.getParsedEpub(item.entry.id, baseTitle);
-          if (!folderAuthor && epub.author) folderAuthor = epub.author;
-          for (let idx = 0; idx < epub.chapters.length; idx++) {
-            const chTitle = epub.chapters[idx].title;
-            out.push({
-              name: chTitle,
-              path: this.encodeChapterPath(
-                item.entry.id,
-                'epub',
-                String(idx),
-                chTitle,
-              ),
-              releaseTime: rt,
-              page: volume,
-            });
-          }
-          return out;
-        }
-
-        if (item.entry.kind === 'pdf') {
-          const pdf = await this.getParsedPdf(item.entry.id, baseTitle);
-          for (let idx = 0; idx < pdf.chapters.length; idx++) {
-            const chTitle = pdf.chapters[idx].title;
-            out.push({
-              name: chTitle,
-              path: this.encodeChapterPath(
-                item.entry.id,
-                'pdf',
-                String(idx),
-                chTitle,
-              ),
-              releaseTime: rt,
-              page: volume,
-            });
-          }
-          return out;
-        }
-
-        if (
-          this.splitLongTxt &&
-          (item.entry.kind === 'doc' ||
-            item.entry.kind === 'html' ||
-            item.entry.kind === 'docx')
-        ) {
-          const sections = await this.getHtmlHeadingChapters(
-            item.entry.id,
-            item.entry.kind,
-            baseTitle,
-          );
-          if (sections.length >= 2) {
-            for (let idx = 0; idx < sections.length; idx++) {
-              const chTitle = sections[idx].title;
-              out.push({
-                name: chTitle,
-                path: this.encodeChapterPath(
-                  item.entry.id,
-                  item.entry.kind,
-                  `h${idx}`,
-                  chTitle,
-                ),
-                releaseTime: rt,
-                page: volume,
-              });
-            }
-            return out;
-          }
-        }
-      } catch {
-        // Fallback to single file entry if archive unpacking fails
-      }
-
-      out.push({
-        name: baseTitle,
-        path: this.encodeChapterPath(
-          item.entry.id,
-          item.entry.kind,
-          'all',
-          baseTitle,
-        ),
-        releaseTime: rt,
-        page: volume,
-      });
-      return out;
-    };
-
-    const chapters: Plugin.ChapterItem[] = [];
-    for (let i = 0; i < readableFiles.length; i += 4) {
-      const batch = readableFiles.slice(i, i + 4);
-      const batchResults = await Promise.all(batch.map(expandItem));
-      for (const list of batchResults) {
-        for (const ch of list) {
-          ch.chapterNumber = chapters.length + 1;
-          chapters.push(ch);
-        }
-      }
-    }
+    // Only the first volume is downloaded now; parsePage loads the others on demand.
+    const first = await this.expandFolderFile(readableFiles[0]);
+    first.chapters.forEach((ch, i) => (ch.chapterNumber = i + 1));
+    const volumes = readableFiles.map(
+      (f, i) => `${i + 1}. ${f.prefix}${stripFileExtension(f.entry.name)}`,
+    );
+    const shown = volumes.slice(0, 40).join('\n');
+    const more = volumes.length > 40 ? `\n… +${volumes.length - 40}` : '';
 
     return {
       path: novelPath,
@@ -1924,13 +1875,110 @@ class GoogleDrivePlugin implements Plugin.PluginBase {
         parsed.type === 'folder' && parsed.name
           ? parsed.name
           : `Drive ${folderId}`,
-      author: folderAuthor,
+      author: first.author,
       cover,
       status: NovelStatus.Ongoing,
-      summary: `Google Drive Folder (${folderId}) · ${readableFiles.length} tệp · ${chapters.length} chương`,
-      chapters,
+      summary:
+        readableFiles.length > 1
+          ? `Google Drive · ${readableFiles.length} tập (mỗi trang là 1 tập, tải khi mở):\n${shown}${more}`
+          : `Google Drive Folder · ${first.chapters.length} chương`,
+      chapters: first.chapters,
+      totalPages: readableFiles.length,
     };
   }
+
+  private async expandFolderFile(item: {
+    prefix: string;
+    entry: DriveEntry;
+  }): Promise<{ chapters: Plugin.ChapterItem[]; author?: string }> {
+    const baseTitle = `${item.prefix}${stripFileExtension(item.entry.name)}`;
+    const rt = item.entry.modifiedTime || null;
+    const out: Plugin.ChapterItem[] = [];
+    let author: string | undefined;
+
+    try {
+      if (item.entry.kind === 'epub') {
+        const epub = await this.getParsedEpub(item.entry.id, baseTitle);
+        author = epub.author;
+        for (let idx = 0; idx < epub.chapters.length; idx++) {
+          const chTitle = epub.chapters[idx].title;
+          out.push({
+            name: chTitle,
+            path: this.encodeChapterPath(
+              item.entry.id,
+              'epub',
+              String(idx),
+              chTitle,
+            ),
+            releaseTime: rt,
+          });
+        }
+        return { chapters: out, author };
+      }
+
+      if (item.entry.kind === 'pdf') {
+        const pdf = await this.getParsedPdf(item.entry.id, baseTitle);
+        for (let idx = 0; idx < pdf.chapters.length; idx++) {
+          const chTitle = pdf.chapters[idx].title;
+          out.push({
+            name: chTitle,
+            path: this.encodeChapterPath(
+              item.entry.id,
+              'pdf',
+              String(idx),
+              chTitle,
+            ),
+            releaseTime: rt,
+          });
+        }
+        return { chapters: out, author };
+      }
+
+      if (
+        this.splitLongTxt &&
+        (item.entry.kind === 'doc' ||
+          item.entry.kind === 'html' ||
+          item.entry.kind === 'docx')
+      ) {
+        const sections = await this.getHtmlHeadingChapters(
+          item.entry.id,
+          item.entry.kind,
+          baseTitle,
+        );
+        if (sections.length >= 2) {
+          for (let idx = 0; idx < sections.length; idx++) {
+            const chTitle = sections[idx].title;
+            out.push({
+              name: chTitle,
+              path: this.encodeChapterPath(
+                item.entry.id,
+                item.entry.kind,
+                `h${idx}`,
+                chTitle,
+              ),
+              releaseTime: rt,
+            });
+          }
+          return { chapters: out, author };
+        }
+      }
+    } catch {
+      // Fallback to single file entry if archive unpacking fails
+    }
+
+    out.push({
+      name: baseTitle,
+      path: this.encodeChapterPath(
+        item.entry.id,
+        item.entry.kind,
+        'all',
+        baseTitle,
+      ),
+      releaseTime: rt,
+    });
+    return { chapters: out, author };
+  }
+
 
   private async requestTranslation(
     text: string,
