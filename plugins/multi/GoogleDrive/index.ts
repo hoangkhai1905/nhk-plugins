@@ -732,7 +732,7 @@ class GoogleDrivePlugin implements Plugin.PagePlugin {
   name = 'Google Drive';
   icon = 'icon.png';
   site = SITE;
-  version = '1.5.2';
+  version = '1.5.3';
   filters = filters;
 
   private splitCache = new Map<string, { title: string; content: string }[]>();
@@ -767,6 +767,12 @@ class GoogleDrivePlugin implements Plugin.PagePlugin {
         'Cookie Drive thủ công (tùy chọn — dùng nếu đã đăng nhập trình duyệt)',
       type: 'Text',
     },
+    lazyVolumes: {
+      value: true,
+      label:
+        'Thư mục nhiều tập: tải từng tập khi mở (nhanh, tập hiện là "Page N"). Tắt = hiện tên tập, tải hết khi mở',
+      type: 'Switch',
+    },
     splitLongTxt: {
       value: true,
       label:
@@ -789,6 +795,10 @@ class GoogleDrivePlugin implements Plugin.PagePlugin {
   private getSettingStr(key: string): string {
     const val = storage.get(key);
     return typeof val === 'string' ? val.trim() : '';
+  }
+
+  private get lazyVolumes(): boolean {
+    return storage.get('lazyVolumes') !== false;
   }
 
   private get splitLongTxt(): boolean {
@@ -1588,6 +1598,10 @@ class GoogleDrivePlugin implements Plugin.PagePlugin {
       if (idx > 0) return { chapters: [] };
       return { chapters: (await this.parseNovelOnce(novelPath)).chapters || [] };
     }
+    if (!this.lazyVolumes) {
+      if (idx > 0) return { chapters: [] };
+      return { chapters: (await this.parseNovelOnce(novelPath)).chapters || [] };
+    }
     const { files } = await this.collectFolderFiles(parsed.id);
     const item = files[idx];
     if (!item) return { chapters: [] };
@@ -1868,6 +1882,38 @@ class GoogleDrivePlugin implements Plugin.PagePlugin {
       );
     }
 
+    const folderName =
+      parsed.type === 'folder' && parsed.name ? parsed.name : `Drive ${folderId}`;
+
+    // Named volumes (DocLN-style dropdown): load every volume now, tag chapters with it.
+    if (!this.lazyVolumes && readableFiles.length > 1) {
+      const all: Plugin.ChapterItem[] = [];
+      let author: string | undefined;
+      for (let i = 0; i < readableFiles.length; i += 4) {
+        const batch = readableFiles.slice(i, i + 4);
+        const results = await Promise.all(batch.map(f => this.expandFolderFile(f)));
+        results.forEach((r, k) => {
+          const f = batch[k];
+          author = author || r.author;
+          for (const ch of r.chapters) {
+            ch.page = `${f.prefix}${stripFileExtension(f.entry.name)}`;
+            ch.chapterNumber = all.length + 1;
+            all.push(ch);
+          }
+        });
+      }
+      return {
+        path: novelPath,
+        name: folderName,
+        author,
+        cover,
+        status: NovelStatus.Ongoing,
+        summary: `Google Drive · ${readableFiles.length} tập · ${all.length} chương`,
+        chapters: all,
+        totalPages: 1,
+      };
+    }
+
     // Only the first volume is downloaded now; parsePage loads the others on demand.
     const first = await this.expandFolderFile(readableFiles[0]);
     first.chapters.forEach((ch, i) => (ch.chapterNumber = i + 1));
@@ -1895,7 +1941,31 @@ class GoogleDrivePlugin implements Plugin.PagePlugin {
     };
   }
 
+  // Chapter lists are remembered per file (and plugin version, so parser fixes re-read),
+  // making reopening a series fast. Fallback single-entry results are not stored.
   private async expandFolderFile(item: {
+    prefix: string;
+    entry: DriveEntry;
+  }): Promise<{ chapters: Plugin.ChapterItem[]; author?: string }> {
+    const key = `vol:${this.version}:${item.entry.id}:${item.entry.modifiedTime || ''}`;
+    const saved = storage.get(key) as
+      | { chapters: Plugin.ChapterItem[]; author?: string }
+      | undefined;
+    if (saved && Array.isArray(saved.chapters) && saved.chapters.length > 0) {
+      return { chapters: saved.chapters.map(c => ({ ...c })), author: saved.author };
+    }
+    const result = await this.expandFolderFileUncached(item);
+    if (!result.chapters.some(c => c.path.includes(':all:'))) {
+      try {
+        storage.set(key, result);
+      } catch {
+        // Storage full or unavailable: just skip remembering.
+      }
+    }
+    return { chapters: result.chapters.map(c => ({ ...c })), author: result.author };
+  }
+
+  private async expandFolderFileUncached(item: {
     prefix: string;
     entry: DriveEntry;
   }): Promise<{ chapters: Plugin.ChapterItem[]; author?: string }> {
