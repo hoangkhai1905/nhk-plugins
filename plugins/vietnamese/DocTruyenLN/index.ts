@@ -78,6 +78,7 @@ class DocTruyenLNPlugin implements Plugin.PagePlugin {
   ): Promise<Plugin.SourceNovel & { totalPages: number }> {
     const url = this.site + novelPath;
     const result = await fetchApi(url);
+    if (!result.ok) throw new Error(`HTTP ${result.status}`);
     const body = await result.text();
 
     const canonical = body.match(
