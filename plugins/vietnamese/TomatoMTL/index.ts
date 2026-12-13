@@ -60,7 +60,7 @@ class TomatoMTLPlugin implements Plugin.PluginBase {
   name = 'TomatoMTL';
   icon = 'icon.png';
   site = SITE;
-  version = '1.1.2';
+  version = '1.1.3';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -228,15 +228,23 @@ class TomatoMTLPlugin implements Plugin.PluginBase {
     if (cookieHeader) headers.Cookie = cookieHeader;
 
     const res = await fetchApi(url, { headers });
-    if (!res.ok) {
-      throw new Error('Open this plugin in a WebView to bypass Cloudflare.');
+    // A bot-check page (Cloudflare, Anubis) comes back as HTML, sometimes
+    // with 200; surface it instead of silently returning an empty list.
+    const data = res.ok
+      ? ((await res.json().catch(() => null)) as {
+          books?: {
+            book_id?: string;
+            book_name?: string;
+            thumb_url?: string;
+          }[];
+        } | null)
+      : null;
+    if (!data || !Array.isArray(data.books)) {
+      throw new Error(
+        'Open this plugin in a WebView to pass the site bot check.',
+      );
     }
     this.absorbSetCookie(res.headers.get('set-cookie'));
-
-    const data = (await res.json().catch(() => null)) as {
-      books?: { book_id?: string; book_name?: string; thumb_url?: string }[];
-    } | null;
-    if (!data || !Array.isArray(data.books)) return [];
 
     return data.books
       .filter(b => b && b.book_id)

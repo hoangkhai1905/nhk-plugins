@@ -19,7 +19,7 @@ class LNKuroPlugin implements Plugin.PluginBase {
   name = 'LNKuro';
   icon = 'icon.png';
   site = 'https://lnkuro.top';
-  version = '1.1.2';
+  version = '1.1.3';
   filters = {
     genre: {
       label: 'Thể loại',
@@ -339,69 +339,65 @@ class LNKuroPlugin implements Plugin.PluginBase {
   resolveUrl(path: string): string {
     return this.site + path;
   }
+  // The site dropped its ajax search; only WordPress `?s=` remains and it
+  // searches chapters, not novels. Filter the two catalog JSONs the site's
+  // own widgets load instead.
   async searchNovels(
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
+    const fold = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const term = fold(searchTerm);
+    if (!term) return [];
+
+    const v = Date.now();
+    const [ranked, latest] = await Promise.all([
+      fetchApi(`${this.site}/wp-content/uploads/bxh_truyen.json?v=${v}`)
+        .then(
+          r =>
+            r.json() as Promise<
+              { title: string; link: string; real_cover: string }[]
+            >,
+        )
+        .catch(() => []),
+      fetchApi(
+        `${this.site}/wp-content/uploads/truyen_moi_cap_nhat.json?v=${v}`,
+      )
+        .then(
+          r =>
+            r.json() as Promise<
+              { name: string; link: string; image: string }[]
+            >,
+        )
+        .catch(() => []),
+    ]);
+    const candidates = [
+      ...ranked.map(i => ({
+        name: i.title,
+        link: i.link,
+        cover: i.real_cover,
+      })),
+      ...latest.map(i => ({ name: i.name, link: i.link, cover: i.image })),
+    ];
+
     const novels: Plugin.NovelItem[] = [];
-    const text = await fetchText(`${this.site}/truyen-han-quoc/`);
-    const $ = loadCheerio(text);
-    const nonceValue = $('input[name="kr_nonce"]').val();
-
-    const urlencoded = new URLSearchParams();
-    urlencoded.append('q', searchTerm);
-    urlencoded.append('action', 'kr_search_truyen');
-    urlencoded.append('kr_nonce', nonceValue as string);
-    urlencoded.append('page', pageNo.toString());
-    urlencoded.append('per_page', '12');
-
-    const data = await fetchApi('https://lnkuro.top/wp-admin/admin-ajax.php', {
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'origin': 'https://lnkuro.top',
-        'referer': 'https://lnkuro.top/truyen-han-quoc/',
-      },
-      body: urlencoded.toString(),
-      redirect: 'follow',
-      method: 'POST',
-    });
-    const json = (await data.json()) as {
-      success: boolean;
-      msg?: string;
-      items?: {
-        title: string;
-        link: string;
-        cover: string;
-        status_key: string;
-        status_label: string;
-        tags: {
-          name: string;
-          link: string;
-        }[];
-        chapter_count: number;
-        latest_time: string;
-        avg_rating: string;
-        r18: boolean;
-        taxonomy: string;
-        term_id: number;
-      }[];
-      page?: number;
-      per_page?: number;
-      total?: number;
-      total_pages?: number;
-      has_next?: boolean;
-      has_prev?: boolean;
-    };
-    if (!json.success || !json.items) return [];
-    json.items.forEach(item => {
-      const url = new URL(item.link);
-      novels.push({
-        name: item.title,
-        path: url.pathname,
-        cover: item.cover,
-      });
-    });
+    const seen = new Set<string>();
+    for (const item of candidates) {
+      if (!item?.name || !item.link || !fold(item.name).includes(term))
+        continue;
+      const path = new URL(item.link).pathname;
+      if (seen.has(path)) continue;
+      seen.add(path);
+      novels.push({ name: item.name, path, cover: item.cover });
+    }
     return novels;
   }
 }
