@@ -338,7 +338,16 @@ class SangTacVietPlugin implements Plugin.PluginBase {
   customJS = 'custom.js';
   filters = filters;
   private cookieJar = new Map<string, Record<string, string>>();
-  private activeOrigin: string | null = null;
+  private active: { site: string; origin: string } | null = null;
+
+  /** Mirror đang dùng được; hết hiệu lực khi người dùng đổi tên miền. */
+  private get activeOrigin(): string | null {
+    return this.active?.site === this.site ? this.active.origin : null;
+  }
+
+  private set activeOrigin(origin: string) {
+    this.active = { site: this.site, origin };
+  }
 
   get site() {
     return DOMAINS[this.selectedDomain] || SITE;
@@ -348,7 +357,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     return this.activeOrigin || this.site;
   }
 
-  version = '1.2.0';
+  version = '1.2.1';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -1112,6 +1121,9 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     const apiUrl = `${origin}/index.php?${apiParams.toString()}`;
 
     let rotatedAc: string | null = null;
+    let tokenDeleted = false;
+    let data: ReturnType<typeof this.parseLooseJson> = null;
+    let reqId: string | null = null;
     try {
       const acValue = this.getOriginJar(origin)._ac || '';
       const probeRes = await fetchApi(apiUrl, {
@@ -1124,11 +1136,13 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         },
         body: acValue,
       });
-      await probeRes.text();
+      data = this.parseLooseJson(await probeRes.text());
+      reqId = probeRes.headers.get('x-reqid');
       const probeSetCookie = probeRes.headers.get('set-cookie');
       if (probeSetCookie) {
         for (const m of probeSetCookie.matchAll(/(?:^|,|;)\s*_ac=([^;,]+)/gi)) {
-          rotatedAc = m[1];
+          tokenDeleted = m[1] === 'deleted';
+          rotatedAc = tokenDeleted ? null : m[1];
         }
         this.absorbSetCookieHeader(origin, probeSetCookie);
       }
@@ -1153,22 +1167,30 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       realCookieHeader.Cookie = parts.join('; ');
       delete realCookieHeader.cookie;
     }
-    const chapRes = await fetchApi(apiUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Referer: referer,
-        ...realCookieHeader,
-      },
-      body: this.forceFetch ? 'rescan=true&k=' : '',
-    });
-    const data = this.parseLooseJson(await chapRes.text());
+    // Gọi lại khi lượt đầu chỉ đổi token. Token bị xóa hoặc gặp captcha thì gọi
+    // nữa cũng bị từ chối; đã có nội dung thì dùng luôn.
+    const answered =
+      tokenDeleted ||
+      String(data?.code) === '21' ||
+      (String(data?.code) === '0' && !this.forceFetch);
+    if (!answered) {
+      const chapRes = await fetchApi(apiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: referer,
+          ...realCookieHeader,
+        },
+        body: this.forceFetch ? 'rescan=true&k=' : '',
+      });
+      data = this.parseLooseJson(await chapRes.text());
+      reqId = chapRes.headers.get('x-reqid');
+    }
     if (!data) {
       throw new Error(
         'Bạn đang tải chương quá nhanh. Hãy thử lại sau vài giây.\nReason: null',
       );
     }
-    const reqId = chapRes.headers.get('x-reqid');
     if (String(data.code) === '0' && reqId) {
       const text = await this.fetchAiTranslation(
         origin,
@@ -1196,9 +1218,9 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       console.warn('Unexpected chapter API response', data);
       switch (String(data.code)) {
         case '21': {
-          throw new Error(
-            'SangTacViet yêu cầu xác thực captcha. Hãy mở WebView rồi thử lại.',
-          );
+          const error = new STVChapterError(21, data);
+          error.message = `Sáng Tác Việt yêu cầu captcha. Captcha chỉ hiện ở trang đọc chương: hãy mở WebView từ trong trình đọc (không phải từ trang thông tin truyện), xác thực, đợi chương hiện ra rồi thử lại.\n${referer}`;
+          throw error;
         }
         default: {
           throw new STVChapterError(Number(data.code), data);
