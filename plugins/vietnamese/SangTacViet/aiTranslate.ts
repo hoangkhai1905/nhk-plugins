@@ -86,8 +86,8 @@ export function parseAiStream(stream: string): string {
 }
 
 /** "$计言=Kế Ngôn" → "计言=Kế Ngôn", tối đa 1000 dòng như trang web. */
-export function formatAiNames(defaultName = ''): string {
-  return defaultName
+export function formatAiNames(defaultName?: string | null): string {
+  return (defaultName ?? '')
     .split('\n')
     .filter(line => line.startsWith('$'))
     .slice(0, 1000)

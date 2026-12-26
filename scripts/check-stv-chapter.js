@@ -29,6 +29,12 @@ function load(replies, settings = {}) {
       captcha.push({ origin });
       return new Response(new Uint8Array([137, 80, 78, 71]));
     }
+    if (pathname === '/io/aitranslate2/passContext') {
+      captcha.push(new URLSearchParams(init.body).get('names'));
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"Chương 1: Mở đầu\\nBản dịch AI"}}]}\n\ndata: [DONE]\n\n',
+      );
+    }
     if (searchParams.get('ngmar') === 'verifyca') {
       const token = new URLSearchParams(init.body).get('token');
       captcha.push({ origin, token });
@@ -39,9 +45,10 @@ function load(replies, settings = {}) {
       return new Response('<script>document.cookie="_ac=page"</script>');
     }
     posts.push({ origin, cookie: init.headers.Cookie });
-    const [json, cookie] = replies.shift();
+    const [json, cookie, reqId] = replies.shift();
     const response = new Response(JSON.stringify(json));
-    const get = name => (name === 'set-cookie' ? cookie ?? null : null);
+    const get = name =>
+      ({ 'set-cookie': cookie, 'x-reqid': reqId })[name] ?? null;
     return Object.defineProperty(response, 'headers', { value: { get } });
   };
   const stubs = {
@@ -91,7 +98,7 @@ assert.equal(run.posts.length, 1);
 // Xem ảnh và gửi mã trên đúng tên miền đã đòi captcha, kể cả khi app nạp lại
 // plugin và người dùng đã đổi tên miền.
 run = load([], { ...run.settings, selectedDomain: 'sangtacviet.app' });
-const [page] = await run.plugin.searchNovels('Captcha', 1);
+const [page] = await run.plugin.searchNovels('Capcha', 1);
 const { chapters } = await run.plugin.parseNovel(page.path);
 assert.match(
   await run.plugin.parseChapter(chapters[0].path),
@@ -114,6 +121,21 @@ run.settings.selectedDomain = 'sangtacviet.pro';
 await run.plugin.parseChapter(PATH);
 assert.equal(run.posts[1].origin, 'https://sangtacviet.pro');
 assert.equal(run.plugin.resolveUrl(PATH), `https://sangtacviet.pro${PATH}`);
+
+// Dịch AI: truyện không có tên riêng (defaultname null) vẫn đọc được.
+// Model tự dịch tiêu đề thì không lặp lại tiêu đề convert.
+run = load([
+  [
+    { code: '0', data: '', defaultname: null, chaptername: 'Thứ 1 chương' },
+    null,
+    'r1',
+  ],
+]);
+assert.equal(
+  await run.plugin.parseChapter(PATH),
+  '<h2>Chương 1: Mở đầu</h2><p>Bản dịch AI</p>',
+);
+assert.deepEqual(run.captcha, ['']);
 
 console.warn = warn;
 console.log('SangTacViet chapter request checks passed.');

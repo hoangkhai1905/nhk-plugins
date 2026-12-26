@@ -359,7 +359,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     return this.activeOrigin || this.site;
   }
 
-  version = '1.2.2';
+  version = '1.2.5';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -761,7 +761,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     for (const byte of new Uint8Array(await res.arrayBuffer())) {
       bytes += String.fromCharCode(byte);
     }
-    return `<p><img src="data:image/png;base64,${btoa(bytes)}"></p><p>Quay lại nguồn Sáng Tác Việt và tìm: captcha &lt;mã trong ảnh&gt;</p><p>Không đọc được? Tìm lại "captcha" để lấy ảnh mới.</p>`;
+    return `<p><img src="data:image/png;base64,${btoa(bytes)}"></p><p>Cách đọc: bắt đầu từ ký tự khoanh đỏ rồi đi theo mũi tên, lấy đủ cả ký hiệu như + % và phân biệt chữ hoa, chữ thường.</p><p>Sau đó quay lại nguồn Sáng Tác Việt và tìm: captcha &lt;mã&gt;, viết liền không dấu cách trong mã.</p><p>Không đọc được? Tìm lại "captcha" để lấy ảnh mới.</p>`;
   }
 
   private async submitCaptcha(token: string): Promise<void> {
@@ -1052,7 +1052,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     chaptername?: string;
     bookhost?: string;
     err?: string;
-    defaultname?: string;
+    defaultname?: string | null;
     via_tl?: string;
   } | null {
     if (!text) return null;
@@ -1255,8 +1255,15 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         { Referer: referer, ...realCookieHeader },
         formatAiNames(data.defaultname),
       );
-      const title = data.chaptername?.trim();
-      return (title ? `<h2>${title}</h2>` : '') + wrapWithParagraphs(text);
+      // Model thường tự dịch tiêu đề ở dòng đầu; dùng dòng đó thay tiêu đề convert.
+      const [, aiTitle] = /^(Chương\s+\d.*)\n/i.exec(text) ?? [];
+      const title = aiTitle
+        ? encodeHtmlEntities(aiTitle)
+        : data.chaptername?.trim();
+      return (
+        (title ? `<h2>${title}</h2>` : '') +
+        wrapWithParagraphs(aiTitle ? text.slice(aiTitle.length) : text)
+      );
     }
     if (String(data.code) === '0' && data.data) {
       if (data.via_tl === 'llm') this.assertNotAiNotice(data.data, origin);
@@ -1364,7 +1371,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
-    const captcha = /^captcha(?:\s+(\S+))?$/i.exec(searchTerm.trim());
+    const captcha = /^capt?cha(?:\s+(\S+))?$/i.exec(searchTerm.trim());
     if (captcha) {
       if (pageNo > 1) return [];
       if (captcha[1]) await this.submitCaptcha(captcha[1]);
