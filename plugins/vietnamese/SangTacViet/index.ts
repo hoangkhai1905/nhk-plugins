@@ -35,6 +35,7 @@ function encodeHtmlEntities(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+import { formatAiNames, parseAiStream, STVAiError } from './aiTranslate';
 import { ABT_HOSTS, HOST_PATTERNS, looksLikeExternalUrl } from './ExternalURL';
 import filters from './filters';
 import { applyNameEngine } from './nameEngine';
@@ -347,7 +348,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     return this.activeOrigin || this.site;
   }
 
-  version = '1.1.7';
+  version = '1.2.0';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -370,6 +371,10 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         { label: 'Convert', value: 'convert' },
         { label: 'Bing', value: 'bing' },
         { label: 'Google', value: 'google' },
+        {
+          label: 'AI (đăng nhập & cài API key trong WebView)',
+          value: 'llm',
+        },
       ],
     },
     removeSystemMessage: {
@@ -406,7 +411,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
   }
 
   get translateEnabled(): boolean {
-    return Boolean(storage.get('translateEnabled'));
+    return storage.get('translateEnabled') !== false;
   }
 
   get translateEngine(): string {
@@ -533,6 +538,10 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         case 'google':
           transmode = 'name';
           foreignlang = 'gg_vi';
+          break;
+        case 'llm':
+          transmode = 'llm';
+          foreignlang = 'vi';
           break;
         case 'convert':
         default:
@@ -978,6 +987,8 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     chaptername?: string;
     bookhost?: string;
     err?: string;
+    defaultname?: string;
+    via_tl?: string;
   } | null {
     if (!text) return null;
     try {
@@ -1001,7 +1012,10 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       try {
         return await this._parseChapter(chapterPath);
       } catch (err) {
-        if (err instanceof STVChapterError && err.shouldStopRetry) {
+        if (
+          err instanceof STVAiError ||
+          (err instanceof STVChapterError && err.shouldStopRetry)
+        ) {
           throw err;
         }
         attempt++;
@@ -1154,7 +1168,19 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         'Bạn đang tải chương quá nhanh. Hãy thử lại sau vài giây.\nReason: null',
       );
     }
+    const reqId = chapRes.headers.get('x-reqid');
+    if (String(data.code) === '0' && reqId) {
+      const text = await this.fetchAiTranslation(
+        origin,
+        reqId,
+        { Referer: referer, ...realCookieHeader },
+        formatAiNames(data.defaultname),
+      );
+      const title = data.chaptername?.trim();
+      return (title ? `<h2>${title}</h2>` : '') + wrapWithParagraphs(text);
+    }
     if (String(data.code) === '0' && data.data) {
+      if (data.via_tl === 'llm') this.assertNotAiNotice(data.data, origin);
       const host = data.bookhost || bookHost;
       const rawData = this.removeSystemMessageFromChapterContent(
         preprocess(chapterPath, String(data.data), host),
@@ -1178,6 +1204,64 @@ class SangTacVietPlugin implements Plugin.PluginBase {
           throw new STVChapterError(Number(data.code), data);
         }
       }
+    }
+  }
+
+  /** STV báo "chưa đăng nhập / chưa cấu hình AI" bằng nội dung chương (code 0). */
+  private assertNotAiNotice(html: string, origin: string): void {
+    const notice = parseHTML(html, null, false)
+      .text()
+      .replace('@Bạn đang đọc bản lưu trong hệ thống', '')
+      .trim();
+    if (
+      notice.length < 500 &&
+      /dịch (bằng )?AI|\bapi\b|cấu hình|đăng nhập/i.test(notice)
+    ) {
+      throw new STVAiError(
+        `${notice}\nHãy mở WebView (${origin}), đăng nhập, rồi vào "Ngôn ngữ/Dịch thuật" ở cuối trang đọc để chọn AI và nhập API key, model.`,
+      );
+    }
+  }
+
+  private async fetchAiTranslation(
+    origin: string,
+    reqId: string,
+    headers: Record<string, string>,
+    names: string,
+  ): Promise<string> {
+    const params = new URLSearchParams({ reqId });
+    try {
+      for (let attempt = 1; ; attempt++) {
+        const res = await fetchApi(
+          `${origin}/io/aitranslate2/passContext?${params.toString()}`,
+          {
+            method: 'POST',
+            headers: {
+              ...headers,
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Accept: 'text/event-stream',
+            },
+            body: `names=${encodeURIComponent(names)}`,
+          },
+        );
+        // Như trang web: 502 thì nối lại cùng reqId, không tạo lượt dịch mới.
+        if (res.status === 502 && attempt < 3) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          continue;
+        }
+        const body = await res.text();
+        if (!res.ok) {
+          throw new STVAiError(
+            `Dịch AI thất bại (HTTP ${res.status}): ${body.trim().slice(0, 300)}`,
+          );
+        }
+        return parseAiStream(body);
+      }
+    } catch (err) {
+      if (err instanceof STVAiError) throw err;
+      throw new STVAiError(
+        `Mất kết nối khi đang dịch AI, hãy thử model nhanh hơn: ${err instanceof Error ? err.message : err}`,
+      );
     }
   }
 
