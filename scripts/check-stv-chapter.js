@@ -22,8 +22,18 @@ const chapter = { code: '0', data: 'Nội dung', chaptername: 'Chương 1' };
 function load(replies, settings = {}) {
   const posts = [];
   const pages = [];
+  const captcha = [];
   const fetchApi = async (url, init = {}) => {
-    const { origin, pathname } = new URL(url);
+    const { origin, pathname, searchParams } = new URL(url);
+    if (pathname === '/generate_captcha.php') {
+      captcha.push({ origin });
+      return new Response(new Uint8Array([137, 80, 78, 71]));
+    }
+    if (searchParams.get('ngmar') === 'verifyca') {
+      const token = new URLSearchParams(init.body).get('token');
+      captcha.push({ origin, token });
+      return new Response(token === 'aB1&2' ? 'success' : 'Sai mã.');
+    }
     if (pathname !== '/index.php') {
       pages.push(origin);
       return new Response('<script>document.cookie="_ac=page"</script>');
@@ -36,7 +46,12 @@ function load(replies, settings = {}) {
   };
   const stubs = {
     '@libs/fetch': { fetchApi },
-    '@libs/storage': { storage: { get: key => settings[key] } },
+    '@libs/storage': {
+      storage: {
+        get: key => settings[key],
+        set: (key, value) => (settings[key] = value),
+      },
+    },
     '@libs/novelStatus': { NovelStatus: {} },
     '@libs/filterInputs': { FilterTypes: {} },
   };
@@ -47,7 +62,7 @@ function load(replies, settings = {}) {
     'exports',
     outputFiles[0].text,
   )(name => stubs[name] ?? nodeRequire(name), mod, mod.exports);
-  return { plugin: mod.exports.default, posts, pages, replies, settings };
+  return { plugin: mod.exports.default, posts, pages, captcha, settings };
 }
 
 const warn = console.warn;
@@ -68,12 +83,29 @@ assert.ok(run.posts.every(post => !post.cookie.includes('deleted')));
 run = load([[chapter]]);
 assert.match(await run.plugin.parseChapter(PATH), /Nội dung/);
 
-// Captcha: dừng ngay, chỉ rõ trang chương cần mở.
-run = load([[{ code: 21 }]]);
-await assert.rejects(run.plugin.parseChapter(PATH), error =>
-  error.message.includes(`https://sangtacviet.app${PATH}`),
-);
+// Captcha: dừng ngay, hướng dẫn tìm "captcha" trong nguồn.
+run = load([[{ code: 21 }]], { selectedDomain: 'sangtacviet.pro' });
+await assert.rejects(run.plugin.parseChapter(PATH), /tìm "captcha"/);
 assert.equal(run.posts.length, 1);
+
+// Xem ảnh và gửi mã trên đúng tên miền đã đòi captcha, kể cả khi app nạp lại
+// plugin và người dùng đã đổi tên miền.
+run = load([], { ...run.settings, selectedDomain: 'sangtacviet.app' });
+const [page] = await run.plugin.searchNovels('Captcha', 1);
+const { chapters } = await run.plugin.parseNovel(page.path);
+assert.match(
+  await run.plugin.parseChapter(chapters[0].path),
+  /<img src="data:image\/png;base64,iVBORw==">/,
+);
+await assert.rejects(run.plugin.searchNovels('captcha sai', 1), /Sai mã/);
+const [done] = await run.plugin.searchNovels('captcha aB1&2', 1);
+assert.match(done.name, /Xác thực xong/);
+assert.equal((await run.plugin.searchNovels('captcha aB1&2', 2)).length, 0);
+assert.deepEqual(run.captcha, [
+  { origin: 'https://sangtacviet.pro' },
+  { origin: 'https://sangtacviet.pro', token: 'sai' },
+  { origin: 'https://sangtacviet.pro', token: 'aB1&2' },
+]);
 
 // Đổi tên miền có hiệu lực ngay, không dùng tiếp tên miền cũ.
 run = load([[chapter], [chapter]]);

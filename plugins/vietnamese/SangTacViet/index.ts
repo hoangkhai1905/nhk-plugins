@@ -48,6 +48,8 @@ import { STVChapterError } from './STVError';
 
 const SITE = 'https://sangtacviet.app';
 
+const CAPTCHA_PATH = '/captcha/';
+
 const GH_UPDATE =
   'https://raw.githubusercontent.com/sangtacviet/sangtacviet.github.io/main/update.json';
 
@@ -357,7 +359,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     return this.activeOrigin || this.site;
   }
 
-  version = '1.2.1';
+  version = '1.2.2';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -741,7 +743,61 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     return url as string;
   }
 
+  // Captcha gắn với phiên của plugin nên WebView không hiện được. App như Reikai
+  // chặn script trong chương, vì vậy ảnh nằm trong một "chương" và mã được gửi
+  // qua ô tìm kiếm.
+  private get captchaOrigin(): string {
+    return (storage.get('captchaOrigin') as string) || this.currentSite;
+  }
+
+  private async captchaImageHtml(): Promise<string> {
+    const res = await fetchApi(
+      `${this.captchaOrigin}/generate_captcha.php?random=${Date.now()}`,
+      // `binary` giữ nguyên byte ảnh trên Reikai; app khác bỏ qua.
+      { binary: true } as unknown as Parameters<typeof fetchApi>[1],
+    );
+    if (!res.ok) throw new Error(`Không tải được captcha (${res.status}).`);
+    let bytes = '';
+    for (const byte of new Uint8Array(await res.arrayBuffer())) {
+      bytes += String.fromCharCode(byte);
+    }
+    return `<p><img src="data:image/png;base64,${btoa(bytes)}"></p><p>Quay lại nguồn Sáng Tác Việt và tìm: captcha &lt;mã trong ảnh&gt;</p><p>Không đọc được? Tìm lại "captcha" để lấy ảnh mới.</p>`;
+  }
+
+  private async submitCaptcha(token: string): Promise<void> {
+    const res = await fetchApi(
+      `${this.captchaOrigin}/index.php?ngmar=verifyca`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          ajax: 'verifycaptcha',
+          token,
+          purpose: 'read',
+          provider: 'sangtacviet',
+        }).toString(),
+      },
+    );
+    const result = (await res.text()).trim();
+    if (result !== 'success') {
+      throw new Error(
+        `${result.slice(0, 200) || 'Xác thực thất bại.'} Tìm lại "captcha" để lấy ảnh mới.`,
+      );
+    }
+  }
+
   async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
+    if (novelPath.startsWith(CAPTCHA_PATH)) {
+      return {
+        path: novelPath,
+        name: 'Xác thực captcha',
+        summary:
+          'Mở chương bên dưới để xem ảnh, rồi tìm "captcha <mã trong ảnh>" trong nguồn Sáng Tác Việt.',
+        status: NovelStatus.Unknown,
+        chapters: [{ name: 'Xem ảnh captcha', path: `${novelPath}anh/` }],
+      };
+    }
+
     // Extract host and bookid from path: /truyen/{host}/{sty}/{bookid}/
     const pathParts = novelPath.replace(/^\/|\/$/g, '').split('/');
     const bookHost = pathParts[1] || '';
@@ -1014,6 +1070,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
   }
 
   async parseChapter(chapterPath: string): Promise<string> {
+    if (chapterPath.startsWith(CAPTCHA_PATH)) return this.captchaImageHtml();
     const autoRetryEnabled = this.autoRetry;
     const maxRetries = autoRetryEnabled ? 10 : 4;
     let attempt = 0;
@@ -1218,8 +1275,10 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       console.warn('Unexpected chapter API response', data);
       switch (String(data.code)) {
         case '21': {
+          storage.set('captchaOrigin', origin);
           const error = new STVChapterError(21, data);
-          error.message = `Sáng Tác Việt yêu cầu captcha. Captcha chỉ hiện ở trang đọc chương: hãy mở WebView từ trong trình đọc (không phải từ trang thông tin truyện), xác thực, đợi chương hiện ra rồi thử lại.\n${referer}`;
+          error.message =
+            'Sáng Tác Việt yêu cầu captcha. Hãy vào nguồn Sáng Tác Việt trong app và tìm "captcha" để xem ảnh, rồi tìm "captcha <mã trong ảnh>" để xác thực.';
           throw error;
         }
         default: {
@@ -1305,6 +1364,21 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     searchTerm: string,
     pageNo: number,
   ): Promise<Plugin.NovelItem[]> {
+    const captcha = /^captcha(?:\s+(\S+))?$/i.exec(searchTerm.trim());
+    if (captcha) {
+      if (pageNo > 1) return [];
+      if (captcha[1]) await this.submitCaptcha(captcha[1]);
+      return [
+        {
+          name: captcha[1]
+            ? 'Xác thực xong, hãy mở lại chương'
+            : 'Mở để xem ảnh captcha',
+          // Đường dẫn mới mỗi lần để app không dùng lại ảnh cũ trong cache.
+          path: `${CAPTCHA_PATH}${Date.now()}/`,
+        },
+      ];
+    }
+
     const resolvedQuery = resolveSavedSearchCommand(searchTerm, pageNo);
     if (!resolvedQuery) return [];
     const trimmed = resolvedQuery;
