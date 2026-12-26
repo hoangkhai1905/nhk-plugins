@@ -40,6 +40,15 @@ function load(replies, settings = {}) {
       captcha.push({ origin, token });
       return new Response(token === 'aB1&2' ? 'success' : 'Sai mã.');
     }
+    if (pathname === '/mobile/bookinfo.php') {
+      const book = { tname: `Truyện ${searchParams.get('hid')}` };
+      return new Response(JSON.stringify({ code: 100, book }));
+    }
+    if (pathname === '/io/searchtp/searchBooks') {
+      return new Response(
+        '<a class="booksearch" href="/b/"><p class="searchbooktitle">B</p></a>',
+      );
+    }
     if (pathname !== '/index.php') {
       pages.push(origin);
       return new Response('<script>document.cookie="_ac=page"</script>');
@@ -57,6 +66,7 @@ function load(replies, settings = {}) {
       storage: {
         get: key => settings[key],
         set: (key, value) => (settings[key] = value),
+        delete: key => delete settings[key],
       },
     },
     '@libs/novelStatus': { NovelStatus: {} },
@@ -90,29 +100,46 @@ assert.ok(run.posts.every(post => !post.cookie.includes('deleted')));
 run = load([[chapter]]);
 assert.match(await run.plugin.parseChapter(PATH), /Nội dung/);
 
-// Captcha: dừng ngay, hướng dẫn tìm "captcha" trong nguồn.
+const browse = async () =>
+  (await run.plugin.popularNovels(1, {})).map(novel => novel.name);
+
+// Captcha: dừng ngay, ghim mục xác thực lên đầu danh sách của nguồn.
 run = load([[{ code: 21 }]], { selectedDomain: 'sangtacviet.pro' });
-await assert.rejects(run.plugin.parseChapter(PATH), /tìm "captcha"/);
+await assert.rejects(run.plugin.parseChapter(PATH), /Cần xác thực/);
 assert.equal(run.posts.length, 1);
+assert.deepEqual(await browse(), ['⚠️ Cần xác thực captcha', 'B']);
 
 // Xem ảnh và gửi mã trên đúng tên miền đã đòi captcha, kể cả khi app nạp lại
 // plugin và người dùng đã đổi tên miền.
 run = load([], { ...run.settings, selectedDomain: 'sangtacviet.app' });
-const [page] = await run.plugin.searchNovels('Capcha', 1);
+const [page] = await run.plugin.popularNovels(1, {});
+assert.equal((await run.plugin.popularNovels(2, {})).length, 1);
+assert.equal((await run.plugin.searchNovels('Capcha', 1)).length, 1);
 const { chapters } = await run.plugin.parseNovel(page.path);
 assert.match(
   await run.plugin.parseChapter(chapters[0].path),
   /<img src="data:image\/png;base64,iVBORw==">/,
 );
-await assert.rejects(run.plugin.searchNovels('captcha sai', 1), /Sai mã/);
-const [done] = await run.plugin.searchNovels('captcha aB1&2', 1);
-assert.match(done.name, /Xác thực xong/);
+const [retry] = await run.plugin.searchNovels('captcha sai', 1);
+assert.match(retry.name, /chưa đúng/);
+assert.match(retry.path, /^\/captcha\//);
+// Đúng mã: trả về truyện đang đọc và bỏ mục ghim.
+const [novel] = await run.plugin.searchNovels('captcha aB1&2', 1);
+assert.equal(novel.name, 'Truyện 2');
+assert.equal(novel.path, '/truyen/fanqie/1/2/');
+assert.deepEqual(await browse(), ['B']);
 assert.equal((await run.plugin.searchNovels('captcha aB1&2', 2)).length, 0);
 assert.deepEqual(run.captcha, [
   { origin: 'https://sangtacviet.pro' },
   { origin: 'https://sangtacviet.pro', token: 'sai' },
   { origin: 'https://sangtacviet.pro', token: 'aB1&2' },
 ]);
+
+// Đọc được chương thì bỏ mục ghim dù chưa nhập mã.
+run = load([[{ code: 21 }], [chapter]]);
+await assert.rejects(run.plugin.parseChapter(PATH));
+await run.plugin.parseChapter(PATH);
+assert.deepEqual(await browse(), ['B']);
 
 // Đổi tên miền có hiệu lực ngay, không dùng tiếp tên miền cũ.
 run = load([[chapter], [chapter]]);

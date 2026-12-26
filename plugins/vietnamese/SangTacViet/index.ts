@@ -359,7 +359,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     return this.activeOrigin || this.site;
   }
 
-  version = '1.2.5';
+  version = '1.2.6';
   webStorageUtilized = true;
 
   pluginSettings: Plugin.PluginSettings = {
@@ -680,6 +680,16 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     pageNo: number,
     options: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
+    const novels = await this.browseNovels(pageNo, options);
+    return pageNo === 1 && storage.get('captchaOrigin')
+      ? [this.captchaItem('⚠️ Cần xác thực captcha'), ...novels]
+      : novels;
+  }
+
+  private async browseNovels(
+    pageNo: number,
+    options: Plugin.PopularNovelsOptions<typeof this.filters>,
+  ): Promise<Plugin.NovelItem[]> {
     const resolved = resolvePresetOrFilters(
       pageNo,
       options.filters,
@@ -761,10 +771,10 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     for (const byte of new Uint8Array(await res.arrayBuffer())) {
       bytes += String.fromCharCode(byte);
     }
-    return `<p><img src="data:image/png;base64,${btoa(bytes)}"></p><p>Cách đọc: bắt đầu từ ký tự khoanh đỏ rồi đi theo mũi tên, lấy đủ cả ký hiệu như + % và phân biệt chữ hoa, chữ thường.</p><p>Sau đó quay lại nguồn Sáng Tác Việt và tìm: captcha &lt;mã&gt;, viết liền không dấu cách trong mã.</p><p>Không đọc được? Tìm lại "captcha" để lấy ảnh mới.</p>`;
+    return `<p><img src="data:image/png;base64,${btoa(bytes)}"></p><p>Cách đọc: bắt đầu từ ký tự khoanh đỏ rồi đi theo mũi tên, lấy đủ cả ký hiệu như + % và phân biệt chữ hoa, chữ thường.</p><p>Sau đó quay lại nguồn Sáng Tác Việt và tìm: captcha &lt;mã&gt;, viết liền không dấu cách trong mã.</p><p>Đúng mã thì truyện bạn đang đọc sẽ hiện ra. Muốn đổi ảnh khác thì tìm: captcha</p>`;
   }
 
-  private async submitCaptcha(token: string): Promise<void> {
+  private async submitCaptcha(token: string): Promise<boolean> {
     const res = await fetchApi(
       `${this.captchaOrigin}/index.php?ngmar=verifyca`,
       {
@@ -778,12 +788,57 @@ class SangTacVietPlugin implements Plugin.PluginBase {
         }).toString(),
       },
     );
-    const result = (await res.text()).trim();
-    if (result !== 'success') {
-      throw new Error(
-        `${result.slice(0, 200) || 'Xác thực thất bại.'} Tìm lại "captcha" để lấy ảnh mới.`,
+    if (!res.ok) throw new Error(`Không gửi được mã captcha (${res.status}).`);
+    return (await res.text()).trim() === 'success';
+  }
+
+  private captchaItem(name: string): Plugin.NovelItem {
+    // Đường dẫn mới mỗi lần để app không dùng lại ảnh cũ trong cache.
+    return { name, path: `${CAPTCHA_PATH}${Date.now()}/` };
+  }
+
+  private clearCaptcha(): void {
+    if (!storage.get('captchaOrigin')) return;
+    storage.delete('captchaOrigin');
+    storage.delete('captchaBook');
+  }
+
+  private async lookupNovel(
+    host: string,
+    bookid: string,
+  ): Promise<Plugin.NovelItem> {
+    const path = `/truyen/${host}/1/${bookid}/`;
+    let name = `${host} | ${bookid}`;
+    let cover: string | undefined;
+    try {
+      const infoParams = new URLSearchParams({
+        host,
+        hid: bookid,
+      });
+      const { res: infoRes, origin } = await this.fetchWithFailover(
+        `/mobile/bookinfo.php?${infoParams.toString()}`,
+        candidateOrigin => ({
+          headers: {
+            'x-stv-transport': 'app',
+            'x-requested-with': 'com.sangtacviet.mobilereader',
+            Referer: `${candidateOrigin}${path}`,
+          },
+        }),
       );
+      const infoJson = await infoRes.json();
+      if (infoJson?.code === 100 && infoJson.book) {
+        const b = infoJson.book;
+        name = (b.tname || b.name || name).trim();
+        if (b.thumb) {
+          cover = this.fixCoverUrl(
+            b.thumb.startsWith('http') ? b.thumb : `${origin}${b.thumb}`,
+          );
+        }
+      }
+    } catch {
+      // best-effort enrichment; fall back to placeholder name/cover
     }
+    return { name, cover, path };
   }
 
   async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
@@ -1076,7 +1131,9 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     let attempt = 0;
     while (attempt < maxRetries) {
       try {
-        return await this._parseChapter(chapterPath);
+        const html = await this._parseChapter(chapterPath);
+        this.clearCaptcha();
+        return html;
       } catch (err) {
         if (
           err instanceof STVAiError ||
@@ -1283,9 +1340,10 @@ class SangTacVietPlugin implements Plugin.PluginBase {
       switch (String(data.code)) {
         case '21': {
           storage.set('captchaOrigin', origin);
+          storage.set('captchaBook', [bookHost, bookId]);
           const error = new STVChapterError(21, data);
           error.message =
-            'Sáng Tác Việt yêu cầu captcha. Hãy vào nguồn Sáng Tác Việt trong app và tìm "captcha" để xem ảnh, rồi tìm "captcha <mã trong ảnh>" để xác thực.';
+            'Sáng Tác Việt yêu cầu captcha. Hãy mở nguồn Sáng Tác Việt trong app và chọn mục "Cần xác thực captcha" ở đầu danh sách.';
           throw error;
         }
         default: {
@@ -1374,15 +1432,16 @@ class SangTacVietPlugin implements Plugin.PluginBase {
     const captcha = /^capt?cha(?:\s+(\S+))?$/i.exec(searchTerm.trim());
     if (captcha) {
       if (pageNo > 1) return [];
-      if (captcha[1]) await this.submitCaptcha(captcha[1]);
+      if (!captcha[1]) return [this.captchaItem('Mở để xem ảnh captcha')];
+      if (!(await this.submitCaptcha(captcha[1]))) {
+        return [this.captchaItem('Mã chưa đúng, mở để xem ảnh mới')];
+      }
+      const book = storage.get('captchaBook') as [string, string] | undefined;
+      this.clearCaptcha();
       return [
-        {
-          name: captcha[1]
-            ? 'Xác thực xong, hãy mở lại chương'
-            : 'Mở để xem ảnh captcha',
-          // Đường dẫn mới mỗi lần để app không dùng lại ảnh cũ trong cache.
-          path: `${CAPTCHA_PATH}${Date.now()}/`,
-        },
+        book
+          ? await this.lookupNovel(...book)
+          : this.captchaItem('Xác thực xong, hãy mở lại chương'),
       ];
     }
 
@@ -1412,38 +1471,7 @@ class SangTacVietPlugin implements Plugin.PluginBase {
             return [];
           }
         }
-        const path = `/truyen/${detected.host}/1/${bookid}/`;
-        let name = `${detected.host} | ${bookid}`;
-        let cover: string | undefined;
-        try {
-          const infoParams = new URLSearchParams({
-            host: detected.host,
-            hid: bookid,
-          });
-          const { res: infoRes, origin } = await this.fetchWithFailover(
-            `/mobile/bookinfo.php?${infoParams.toString()}`,
-            candidateOrigin => ({
-              headers: {
-                'x-stv-transport': 'app',
-                'x-requested-with': 'com.sangtacviet.mobilereader',
-                Referer: `${candidateOrigin}${path}`,
-              },
-            }),
-          );
-          const infoJson = await infoRes.json();
-          if (infoJson?.code === 100 && infoJson.book) {
-            const b = infoJson.book;
-            name = (b.tname || b.name || name).trim();
-            if (b.thumb) {
-              cover = this.fixCoverUrl(
-                b.thumb.startsWith('http') ? b.thumb : `${origin}${b.thumb}`,
-              );
-            }
-          }
-        } catch {
-          // best-effort enrichment; fall back to placeholder name/cover
-        }
-        return [{ name, cover, path }];
+        return [await this.lookupNovel(detected.host, bookid)];
       }
     }
     const params = new URLSearchParams({
